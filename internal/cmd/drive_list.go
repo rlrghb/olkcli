@@ -28,7 +28,7 @@ func (c *DriveListCmd) Run(ctx *RunContext) error {
 	for i := range drives {
 		d := &drives[i]
 		rows = append(rows, []string{
-			outfmt.Truncate(outfmt.Sanitize(d.ID), 15),
+			outfmt.Sanitize(d.ID),
 			outfmt.Sanitize(d.Name),
 			outfmt.Sanitize(d.DriveType),
 			formatBytes(d.QuotaUsed),

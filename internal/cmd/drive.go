@@ -217,7 +217,7 @@ func printDriveItems(ctx *RunContext, items []graphapi.DriveItem) error {
 			outfmt.Sanitize(item.ItemType),
 			size,
 			outfmt.Truncate(outfmt.Sanitize(outfmt.ConvertTime(item.ModifiedAt, loc)), 16),
-			outfmt.Truncate(outfmt.Sanitize(item.ID), 15),
+			outfmt.Sanitize(item.ID),
 		})
 	}
 	return printer.Print(headers, rows, items, len(items), "")
