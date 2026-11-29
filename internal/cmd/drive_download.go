@@ -76,8 +76,7 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 		if err != nil {
 			return fmt.Errorf("writing file: %w", err)
 		}
-		fmt.Printf("Downloaded %s (%s)\n", outfmt.Sanitize(filepath.Base(written)), formatBytes(item.Size))
-		return nil
+		return printDownloaded(ctx, written, item.Size)
 	}
 
 	// Large file: streaming download via download URL
@@ -125,7 +124,16 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 		os.Remove(finalPath)
 		return fmt.Errorf("writing file: %w", err)
 	}
-	fmt.Printf("Downloaded %s (%s)\n", outfmt.Sanitize(filepath.Base(finalPath)), formatBytes(item.Size))
+	return printDownloaded(ctx, finalPath, item.Size)
+}
+
+// printDownloaded reports a completed download: the saved path under --json,
+// a terminal-safe confirmation otherwise.
+func printDownloaded(ctx *RunContext, saved string, size int64) error {
+	if ctx.Flags.JSON {
+		return ctx.Printer().PrintJSON(savedFile{Path: saved}, 1, "")
+	}
+	fmt.Printf("Downloaded %s (%s)\n", outfmt.Sanitize(filepath.Base(saved)), formatBytes(size))
 	return nil
 }
 
