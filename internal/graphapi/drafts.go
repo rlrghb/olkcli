@@ -164,6 +164,9 @@ func (c *Client) DeleteDraft(ctx context.Context, target, draftID string) error 
 	if err := validateID(draftID, "draft ID"); err != nil {
 		return err
 	}
+	if err := c.requireDraft(ctx, target, draftID); err != nil {
+		return err
+	}
 	err := c.targetUser(target).Messages().ByMessageId(draftID).Delete(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("deleting draft: %w", err)
