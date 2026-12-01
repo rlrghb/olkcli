@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"path"
+	"strings"
 
 	"github.com/rlrghb/olkcli/internal/outfmt"
 )
@@ -19,9 +20,13 @@ func (c *DriveMkdirCmd) Run(ctx *RunContext) error {
 		return err
 	}
 
-	// Split path into parent and folder name
-	parentPath := path.Dir(c.Path)
-	folderName := path.Base(c.Path)
+	// A trailing slash denotes the requested folder, not its parent.
+	folderPath := strings.TrimRight(c.Path, "/")
+	if folderPath == "" {
+		return fmt.Errorf("invalid folder path: %s", c.Path)
+	}
+	parentPath := path.Dir(folderPath)
+	folderName := path.Base(folderPath)
 	if folderName == "" || folderName == "/" || folderName == "." {
 		return fmt.Errorf("invalid folder path: %s", c.Path)
 	}
