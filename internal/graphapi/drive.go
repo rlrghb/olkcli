@@ -296,19 +296,13 @@ func (c *Client) ListDriveChildrenByPath(ctx context.Context, driveID, path stri
 		return c.ListDriveChildren(ctx, driveID, "root", top)
 	}
 	top = clampTop(top)
-	topVal := top
-	orderBy := "name asc"
 	encoded := encodePathSegments(clean)
-	rawURL := fmt.Sprintf("https://graph.microsoft.com/v1.0/drives/%s/root:/%s:/children",
-		url.PathEscape(driveID), encoded)
+	// Raw URLs bypass the SDK's query expansion. Use the root listing's
+	// wire format for its fixed sort expression and numeric limit.
+	rawURL := fmt.Sprintf("https://graph.microsoft.com/v1.0/drives/%s/root:/%s:/children?$orderby=name%%20asc&$top=%d",
+		url.PathEscape(driveID), encoded, top)
 	builder := drives.NewItemItemsItemChildrenRequestBuilder(rawURL, c.inner.GetAdapter())
-	config := &drives.ItemItemsItemChildrenRequestBuilderGetRequestConfiguration{
-		QueryParameters: &drives.ItemItemsItemChildrenRequestBuilderGetQueryParameters{
-			Top:     &topVal,
-			Orderby: []string{orderBy},
-		},
-	}
-	resp, err := builder.Get(ctx, config)
+	resp, err := builder.Get(ctx, nil)
 	if err != nil {
 		return nil, scopeUpgradeError("listing folder contents", err)
 	}
