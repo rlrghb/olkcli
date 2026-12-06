@@ -108,9 +108,18 @@ directory for both builds shares the config and any file-backend tokens.
 
 ## Token storage
 
-Refresh tokens are stored in the OS credential manager. Access tokens are held
-in memory and are not persisted. Headless file-backend environments must set
-`OLK_KEYRING_PASSWORD` and protect the config directory.
+Both refresh tokens and short-lived access tokens (along with their expiry
+timestamp) are stored in the OS credential manager so CLI commands and the MCP
+server do not refresh over the network on every invocation.
+
+Any local user or process that can read your OS keyring entry—or decrypt the
+file-backend store with `OLK_KEYRING_PASSWORD`—can use the persisted access
+token against Microsoft Graph until it expires (~60–90 minutes), even if the
+refresh token is revoked in Entra ID. Running `olk auth logout` deletes the
+keyring entry and invalidates cached credentials in running MCP servers, though
+an already-issued access token remains valid at Microsoft Graph until expiry.
+Headless file-backend environments must set `OLK_KEYRING_PASSWORD` and protect
+the config directory (`0700` directory, `0600` files).
 
 ### Concurrent processes on Linux
 

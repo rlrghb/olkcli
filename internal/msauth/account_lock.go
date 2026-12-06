@@ -2,6 +2,7 @@ package msauth
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -71,4 +72,39 @@ func lockAccount(ctx context.Context, email string) (unlock func(), err error) {
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+}
+
+func accountEpochPath(email string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(email)))
+	return filepath.Join(lockDir(), hex.EncodeToString(sum[:16])+".epoch")
+}
+
+// readAccountEpoch returns the current cross-process credential epoch for
+// email. A missing epoch file returns ("", nil); unexpected read errors are
+// returned so callers can fail closed rather than treating an I/O error as an
+// unchanged absent marker.
+func readAccountEpoch(email string) (string, error) {
+	data, err := os.ReadFile(accountEpochPath(email))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return string(data), nil
+}
+
+// InvalidateAccountEpoch writes a new random epoch marker for email so any
+// long-lived process (such as the MCP server) caching its access token in
+// memory immediately reloads from the keyring on its next request.
+func InvalidateAccountEpoch(email string) error {
+	dir := lockDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("creating lock directory: %w", err)
+	}
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Errorf("generating account epoch: %w", err)
+	}
+	return atomicWriteFile(accountEpochPath(email), []byte(hex.EncodeToString(buf[:])), 0o600)
 }

@@ -156,6 +156,7 @@ type callEnv struct {
 	selectFields SelectFields // --select: field projection
 	allowMailbox []string     // --allow-mailbox: mailboxes an agent may name per call
 	saves        *saveScope   // --download-dir: where a call may write files; nil refuses all
+	cache        *mcpCache    // shared store, config, and Graph client across tool calls
 }
 
 // savesEnabled reports whether tool calls may write local files.
@@ -379,6 +380,11 @@ func buildMCPServer(cfg *mcpConfig) (*mcp.Server, []*toolBinding, error) {
 		maxOut = defaultMaxOutputBytes
 	}
 
+	env := cfg.env
+	if env.cache == nil {
+		env.cache = &mcpCache{}
+	}
+
 	bindings := make([]*toolBinding, 0, len(curatedTools))
 	for _, ct := range curatedTools {
 		if !cfg.exposes(ct) {
@@ -394,7 +400,7 @@ func buildMCPServer(cfg *mcpConfig) (*mcp.Server, []*toolBinding, error) {
 		if !ok {
 			return nil, nil, fmt.Errorf("curated MCP tool %q maps to unknown command %q", ct.name, strings.Join(ct.path, " "))
 		}
-		b := &toolBinding{name: ct.name, path: ct.path, node: node, tier: ct.tier, maxOutputBytes: maxOut, env: cfg.env}
+		b := &toolBinding{name: ct.name, path: ct.path, node: node, tier: ct.tier, maxOutputBytes: maxOut, env: env}
 		registerTool(srv, b)
 		bindings = append(bindings, b)
 	}

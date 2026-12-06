@@ -2,8 +2,7 @@
 
 ## Credential protection
 
-- Refresh tokens use the OS keychain or credential manager.
-- Access tokens are held in memory only.
+- Refresh tokens and short-lived access tokens (with their expiry) use the OS keychain or credential manager so commands and MCP calls do not refresh on every invocation.
 - OAuth flows use PKCE; browser callbacks validate state and bind to loopback.
 - Never paste tokens, Keychain values, or verbose logs into issues or chat.
 

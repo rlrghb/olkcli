@@ -187,16 +187,19 @@ func (c *AuthCleanCmd) Run(ctx *RunContext) error {
 		return err
 	}
 
+	var errs []error
 	var removed int
 	for _, acct := range accounts {
 		clientCfg := cfg.GetClient(acct.Email)
 		a, err := ctx.Authenticator(clientCfg.ClientID, clientCfg.TenantID)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "warning: skipping %s: %s\n", outfmt.Sanitize(acct.Email), outfmt.Sanitize(err.Error()))
+			errs = append(errs, fmt.Errorf("creating authenticator for %s: %w", acct.Email, err))
 			continue
 		}
 		if err := a.Logout(acct.Email); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not remove %s: %s\n", outfmt.Sanitize(acct.Email), outfmt.Sanitize(err.Error()))
+			errs = append(errs, err)
 			continue
 		}
 		cfg.RemoveAccount(acct.Email)
@@ -210,8 +213,10 @@ func (c *AuthCleanCmd) Run(ctx *RunContext) error {
 	if keys, err := auth.Store.Keys(); err == nil {
 		for _, key := range keys {
 			if secrets.IsTokenKey(key) {
-				if err := auth.Store.Delete(key); err != nil {
-					fmt.Fprintf(os.Stderr, "warning: could not remove orphaned token %s: %s\n", outfmt.Sanitize(key), outfmt.Sanitize(err.Error()))
+				email := strings.TrimPrefix(key, "olk:token:")
+				if err := auth.CleanOrphanedToken(email); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: could not clean orphaned token %s: %s\n", outfmt.Sanitize(key), outfmt.Sanitize(err.Error()))
+					errs = append(errs, err)
 				} else {
 					orphaned++
 				}
@@ -221,6 +226,17 @@ func (c *AuthCleanCmd) Run(ctx *RunContext) error {
 
 	if err := cfg.Save(); err != nil {
 		return fmt.Errorf("saving config: %w", err)
+	}
+
+	if len(errs) > 0 {
+		if removed > 0 || orphaned > 0 {
+			msg := fmt.Sprintf("Removed %d account(s) and their tokens.", removed)
+			if orphaned > 0 {
+				msg += fmt.Sprintf(" Cleaned up %d orphaned token(s).", orphaned)
+			}
+			fmt.Println(msg)
+		}
+		return errors.Join(errs...)
 	}
 
 	msg := fmt.Sprintf("Removed %d account(s) and their tokens.", removed)

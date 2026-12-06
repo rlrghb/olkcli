@@ -83,11 +83,11 @@ func RefreshAccessToken(ctx context.Context, clientID, tenantID, refreshToken st
 
 // StoreToken serializes TokenData to JSON and persists it in the keyring.
 func StoreToken(store secrets.Store, email string, data *TokenData) error {
-	// Only persist the refresh token — access tokens are short-lived
 	persist := &TokenData{
+		AccessToken:  data.AccessToken,
 		RefreshToken: data.RefreshToken,
+		ExpiresAt:    data.ExpiresAt,
 		Email:        data.Email,
-		// ExpiresAt intentionally zero to trigger refresh on next load
 	}
 	jsonData, err := json.Marshal(persist)
 	if err != nil {
