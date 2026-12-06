@@ -91,7 +91,7 @@ func NewKeyringStore() (*KeyringStore, error) {
 
 	cfg := keyringConfig(keyringDir, passwordFunc)
 
-	ring, err := openKeyring(cfg)
+	ring, err := openKeyring(&cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opening keyring: %w", err)
 	}
