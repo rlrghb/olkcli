@@ -213,12 +213,10 @@ func (c *AuthCleanCmd) Run(ctx *RunContext) error {
 	if keys, err := auth.Store.Keys(); err == nil {
 		for _, key := range keys {
 			if secrets.IsTokenKey(key) {
-				if err := auth.Store.Delete(key); err != nil {
-					fmt.Fprintf(os.Stderr, "warning: could not remove orphaned token %s: %s\n", outfmt.Sanitize(key), outfmt.Sanitize(err.Error()))
-					errs = append(errs, fmt.Errorf("removing orphaned token %s: %w", key, err))
-				} else if err := msauth.InvalidateAccountEpoch(strings.TrimPrefix(key, "olk:token:")); err != nil {
-					fmt.Fprintf(os.Stderr, "warning: removed orphaned token %s but could not invalidate cached credentials: %s\n", outfmt.Sanitize(key), outfmt.Sanitize(err.Error()))
-					errs = append(errs, fmt.Errorf("invalidating cached credentials for %s: %w", key, err))
+				email := strings.TrimPrefix(key, "olk:token:")
+				if err := auth.CleanOrphanedToken(email); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: could not clean orphaned token %s: %s\n", outfmt.Sanitize(key), outfmt.Sanitize(err.Error()))
+					errs = append(errs, err)
 				} else {
 					orphaned++
 				}
