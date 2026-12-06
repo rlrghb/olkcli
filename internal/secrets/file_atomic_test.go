@@ -16,7 +16,7 @@ import (
 
 func TestOpenKeyringUsesAtomicFileBackend(t *testing.T) {
 	dir := t.TempDir()
-	ring, err := openKeyring(keyring.Config{
+	ring, err := openKeyring(&keyring.Config{
 		AllowedBackends:  []keyring.BackendType{keyring.FileBackend},
 		FileDir:          dir,
 		FilePasswordFunc: keyring.FixedStringPrompt("test"),
@@ -31,7 +31,7 @@ func TestOpenKeyringUsesAtomicFileBackend(t *testing.T) {
 
 func TestOpenKeyringFallsBackToAtomicFileBackend(t *testing.T) {
 	dir := t.TempDir()
-	ring, err := openKeyring(keyring.Config{
+	ring, err := openKeyring(&keyring.Config{
 		AllowedBackends:  []keyring.BackendType{keyring.BackendType("nonexistent"), keyring.FileBackend},
 		FileDir:          dir,
 		FilePasswordFunc: keyring.FixedStringPrompt("test"),
@@ -45,7 +45,7 @@ func TestOpenKeyringFallsBackToAtomicFileBackend(t *testing.T) {
 }
 
 func TestOpenKeyringDoesNotUseFileBackendWhenDisallowed(t *testing.T) {
-	_, err := openKeyring(keyring.Config{
+	_, err := openKeyring(&keyring.Config{
 		AllowedBackends:  []keyring.BackendType{keyring.BackendType("nonexistent")},
 		FileDir:          t.TempDir(),
 		FilePasswordFunc: keyring.FixedStringPrompt("test"),
@@ -72,7 +72,7 @@ func TestAtomicFileKeyringInteroperatesWithUpstreamFileBackend(t *testing.T) {
 		t.Fatalf("upstream Set: %v", err)
 	}
 
-	ring, err := openKeyring(keyring.Config{
+	ring, err := openKeyring(&keyring.Config{
 		AllowedBackends:  []keyring.BackendType{keyring.FileBackend},
 		FileDir:          dir,
 		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
@@ -134,7 +134,7 @@ func TestAtomicFileKeyringPreservesExistingItemOnFailedWrite(t *testing.T) {
 	dir := t.TempDir()
 	key := TokenKey("someone@example.com")
 
-	ring, err := newAtomicFileKeyring(keyring.Config{
+	ring, err := newAtomicFileKeyring(&keyring.Config{
 		FileDir:          dir,
 		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
 	})
@@ -177,7 +177,7 @@ func TestAtomicFileKeyringKeysFiltersStagingDirectories(t *testing.T) {
 	dir := t.TempDir()
 	key := TokenKey("someone@example.com")
 
-	ring, err := openKeyring(keyring.Config{
+	ring, err := openKeyring(&keyring.Config{
 		AllowedBackends:  []keyring.BackendType{keyring.FileBackend},
 		FileDir:          dir,
 		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
@@ -208,7 +208,7 @@ func TestAtomicFileKeyringPromptsOnceAndHidesStagingDir(t *testing.T) {
 
 	var prompts atomic.Int32
 	var seenPrompt string
-	ring, err := openKeyring(keyring.Config{
+	ring, err := openKeyring(&keyring.Config{
 		AllowedBackends: []keyring.BackendType{keyring.FileBackend},
 		FileDir:         dir,
 		FilePasswordFunc: func(prompt string) (string, error) {
@@ -246,7 +246,7 @@ func TestAtomicFileKeyringConcurrentReadsNeverSeePartialWrite(t *testing.T) {
 	dir := t.TempDir()
 	key := TokenKey("someone@example.com")
 
-	ring, err := openKeyring(keyring.Config{
+	ring, err := openKeyring(&keyring.Config{
 		AllowedBackends:  []keyring.BackendType{keyring.FileBackend},
 		FileDir:          dir,
 		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
