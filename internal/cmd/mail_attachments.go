@@ -233,20 +233,27 @@ func (c *MailAttachmentsCmd) Run(ctx *RunContext) error {
 		return err
 	}
 
-	if len(attachments) == 0 {
-		fmt.Println("No attachments.")
-		return nil
-	}
-
 	// Download all attachments if --save is set
 	if c.Save {
+		if len(attachments) == 0 && !ctx.Flags.JSON && !ctx.Flags.WrapUntrusted {
+			fmt.Println("No attachments.")
+			return nil
+		}
 		return c.saveAll(ctx, client, target, attachments)
 	}
 
 	// Default: list attachments
 	printer := ctx.Printer()
 	if ctx.Flags.JSON {
+		if attachments == nil {
+			attachments = []graphapi.Attachment{}
+		}
 		return printer.PrintJSON(attachments, len(attachments), "")
+	}
+
+	if len(attachments) == 0 {
+		fmt.Println("No attachments.")
+		return nil
 	}
 
 	headers := []string{"ID", "NAME", "TYPE", "SIZE"}
