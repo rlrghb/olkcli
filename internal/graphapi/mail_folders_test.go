@@ -69,15 +69,15 @@ func TestListMailFoldersFetchesSiblingLevelsConcurrently(t *testing.T) {
 
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		switch req.URL.Path {
-		case "/v1.0/me/mailFolders":
+		case meBuilderPath + "/mailFolders":
 			return graphJSONResponse(req, `{"value":[
 				{"id":"a","displayName":"A","childFolderCount":1},
 				{"id":"b","displayName":"B","childFolderCount":1},
 				{"id":"c","displayName":"C","childFolderCount":1}
 			]}`)
-		case "/v1.0/me/mailFolders/a/childFolders",
-			"/v1.0/me/mailFolders/b/childFolders",
-			"/v1.0/me/mailFolders/c/childFolders":
+		case meBuilderPath + "/mailFolders/a/childFolders",
+			meBuilderPath + "/mailFolders/b/childFolders",
+			meBuilderPath + "/mailFolders/c/childFolders":
 			if level1InFlight.Add(1) == 3 {
 				level1Once.Do(func() { close(level1Ready) })
 			}
@@ -89,15 +89,15 @@ func TestListMailFoldersFetchesSiblingLevelsConcurrently(t *testing.T) {
 				t.Errorf("timed out waiting for concurrent level-1 childFolders requests; inFlight=%d", level1InFlight.Load())
 			}
 			switch req.URL.Path {
-			case "/v1.0/me/mailFolders/a/childFolders":
+			case meBuilderPath + "/mailFolders/a/childFolders":
 				return graphJSONResponse(req, `{"value":[{"id":"a1","displayName":"A1","parentFolderId":"a","childFolderCount":1}]}`)
-			case "/v1.0/me/mailFolders/b/childFolders":
+			case meBuilderPath + "/mailFolders/b/childFolders":
 				return graphJSONResponse(req, `{"value":[{"id":"b1","displayName":"B1","parentFolderId":"b","childFolderCount":1}]}`)
 			default:
 				return graphJSONResponse(req, `{"value":[{"id":"c1","displayName":"C1","parentFolderId":"c","childFolderCount":0}]}`)
 			}
-		case "/v1.0/me/mailFolders/a1/childFolders",
-			"/v1.0/me/mailFolders/b1/childFolders":
+		case meBuilderPath + "/mailFolders/a1/childFolders",
+			meBuilderPath + "/mailFolders/b1/childFolders":
 			if level2InFlight.Add(1) == 2 {
 				level2Once.Do(func() { close(level2Ready) })
 			}
@@ -108,7 +108,7 @@ func TestListMailFoldersFetchesSiblingLevelsConcurrently(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Errorf("timed out waiting for concurrent level-2 childFolders requests; inFlight=%d", level2InFlight.Load())
 			}
-			if req.URL.Path == "/v1.0/me/mailFolders/a1/childFolders" {
+			if req.URL.Path == meBuilderPath+"/mailFolders/a1/childFolders" {
 				return graphJSONResponse(req, `{"value":[{"id":"a2","displayName":"A2","parentFolderId":"a1","childFolderCount":0}]}`)
 			}
 			return graphJSONResponse(req, `{"value":[{"id":"b2","displayName":"B2","parentFolderId":"b1","childFolderCount":0}]}`)
@@ -128,19 +128,29 @@ func TestListMailFoldersFetchesSiblingLevelsConcurrently(t *testing.T) {
 }
 
 func TestListMailFoldersCancelsSiblingsOnError(t *testing.T) {
+	bEntered := make(chan struct{})
+	var bOnce sync.Once
 	siblingCanceled := make(chan struct{})
 	var cancelOnce sync.Once
 
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		switch req.URL.Path {
-		case "/v1.0/me/mailFolders":
+		case meBuilderPath + "/mailFolders":
 			return graphJSONResponse(req, `{"value":[
 				{"id":"a","displayName":"A","childFolderCount":1},
 				{"id":"b","displayName":"B","childFolderCount":1}
 			]}`)
-		case "/v1.0/me/mailFolders/a/childFolders":
+		case meBuilderPath + "/mailFolders/a/childFolders":
+			select {
+			case <-bEntered:
+			case <-req.Context().Done():
+				return replyDraftErrorResponse(req, http.StatusRequestTimeout, "Canceled", "context canceled")
+			case <-time.After(2 * time.Second):
+				t.Errorf("timed out waiting for sibling b to enter handler")
+			}
 			return replyDraftErrorResponse(req, http.StatusInternalServerError, "ErrorInternalServerError", "boom")
-		case "/v1.0/me/mailFolders/b/childFolders":
+		case meBuilderPath + "/mailFolders/b/childFolders":
+			bOnce.Do(func() { close(bEntered) })
 			select {
 			case <-req.Context().Done():
 				cancelOnce.Do(func() { close(siblingCanceled) })
