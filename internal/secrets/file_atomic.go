@@ -18,7 +18,7 @@ const tmpDirPrefix = ".keyring-tmp-"
 // In 99designs/keyring v1.2.2, fileKeyring.Set writes with os.WriteFile, which
 // truncates the target file before writing. A crash or kill during a token
 // refresh leaves an empty or partial file and forces re-authentication.
-func openKeyring(cfg keyring.Config) (keyring.Keyring, error) {
+func openKeyring(cfg *keyring.Config) (keyring.Keyring, error) {
 	backends := cfg.AllowedBackends
 	if len(backends) == 0 {
 		backends = keyring.AvailableBackends()
@@ -36,7 +36,7 @@ func openKeyring(cfg keyring.Config) (keyring.Keyring, error) {
 
 	var openErr error
 	if len(nonFile) > 0 {
-		sub := cfg
+		sub := *cfg
 		sub.AllowedBackends = nonFile
 		ring, err := keyring.Open(sub)
 		if err == nil {
@@ -67,7 +67,7 @@ type atomicFileKeyring struct {
 	beforeCommit func(dst string) error
 }
 
-func newAtomicFileKeyring(cfg keyring.Config) (*atomicFileKeyring, error) {
+func newAtomicFileKeyring(cfg *keyring.Config) (*atomicFileKeyring, error) {
 	if cfg.FileDir == "" {
 		return nil, fmt.Errorf("no directory provided for file keyring")
 	}
