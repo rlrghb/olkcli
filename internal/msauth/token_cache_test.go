@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -303,5 +305,51 @@ func TestCachedTokenCredentialInvalidatedOnLogout(t *testing.T) {
 	}
 	if tok2.Token != "at-relogin" {
 		t.Errorf("Token after re-login = %q, want at-relogin", tok2.Token)
+	}
+}
+
+func TestCachedTokenCredentialInvalidatedOnPartialLogout(t *testing.T) {
+	isolateLocks(t)
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+
+	store := newLockedStore()
+	const email = "user@example.com"
+	if err := StoreToken(store, email, &TokenData{
+		AccessToken:  "at-initial",
+		RefreshToken: "rt0",
+		ExpiresAt:    time.Now().Add(45 * time.Minute),
+		Email:        email,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Make accountFilePath(email) a non-empty directory so os.Remove fails
+	// after token deletion succeeds.
+	acctPath := accountFilePath(email)
+	if err := os.MkdirAll(acctPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(acctPath, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	serverAuth := NewAuthenticator(store, testClientID, testTenantID)
+	cred, err := serverAuth.GetCachedCredential(context.Background(), email)
+	if err != nil {
+		t.Fatalf("GetCachedCredential: %v", err)
+	}
+
+	tok, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{})
+	if err != nil || tok.Token != "at-initial" {
+		t.Fatalf("initial GetToken = (%q, %v), want (at-initial, nil)", tok.Token, err)
+	}
+
+	otherProcessAuth := NewAuthenticator(store, testClientID, testTenantID)
+	if err := otherProcessAuth.Logout(email); err == nil {
+		t.Fatal("expected Logout to fail when account file removal fails")
+	}
+
+	if _, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{}); err == nil {
+		t.Fatal("expected GetToken to fail after partial Logout deleted the token, even though account file removal failed")
 	}
 }
