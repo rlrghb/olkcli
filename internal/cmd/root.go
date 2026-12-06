@@ -70,29 +70,48 @@ func (s *SelectFields) UnmarshalText(value []byte) error {
 	return nil
 }
 
+type clientKey struct {
+	email        string
+	clientID     string
+	tenantID     string
+	verbose      bool
+	noWrite      bool
+	noSend       bool
+	immutableIDs bool
+}
+
 // mcpCache holds long-lived dependencies shared across MCP tool calls in a
 // single server instance so each call does not reopen the keyring, reload
-// config from disk, or rebuild the Graph client and its HTTP transport.
+// unchanged config from disk, or rebuild the Graph client and its HTTP transport.
 type mcpCache struct {
-	mu     sync.Mutex
-	store  secrets.Store
-	cfg    *config.Config
-	client *graphapi.Client
+	mu         sync.Mutex
+	store      secrets.Store
+	cfg        *config.Config
+	cfgExists  bool
+	cfgModTime time.Time
+	cfgSize    int64
+	client     *graphapi.Client
+	clientKey  clientKey
 }
 
-func (c *mcpCache) getClient() *graphapi.Client {
+func (c *mcpCache) getClient(key clientKey) *graphapi.Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.client
-}
-
-func (c *mcpCache) setClient(client *graphapi.Client) *graphapi.Client {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.client == nil {
-		c.client = client
+	if c.client != nil && c.clientKey == key {
+		return c.client
 	}
-	return c.client
+	return nil
+}
+
+func (c *mcpCache) setClient(key clientKey, client *graphapi.Client) *graphapi.Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil && c.clientKey == key {
+		return c.client
+	}
+	c.client = client
+	c.clientKey = key
+	return client
 }
 
 type RunContext struct {
@@ -164,19 +183,41 @@ func (r *RunContext) Config() (*config.Config, error) {
 	if r.cache != nil {
 		r.cache.mu.Lock()
 		defer r.cache.mu.Unlock()
+
+		info, statErr := os.Lstat(config.ConfigFilePath())
 		if r.cache.cfg != nil {
-			r.cfg = r.cache.cfg
-			return r.cfg, nil
+			switch {
+			case statErr == nil && r.cache.cfgExists && info.ModTime().Equal(r.cache.cfgModTime) && info.Size() == r.cache.cfgSize:
+				r.cfg = r.cache.cfg
+				return r.cfg, nil
+			case os.IsNotExist(statErr) && !r.cache.cfgExists:
+				r.cfg = r.cache.cfg
+				return r.cfg, nil
+			}
 		}
+
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, fmt.Errorf("loading config: %w", err)
+		}
+		r.cfg = cfg
+		r.cache.cfg = cfg
+		if statErr == nil {
+			r.cache.cfgExists = true
+			r.cache.cfgModTime = info.ModTime()
+			r.cache.cfgSize = info.Size()
+		} else {
+			r.cache.cfgExists = false
+			r.cache.cfgModTime = time.Time{}
+			r.cache.cfgSize = 0
+		}
+		return cfg, nil
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
 	r.cfg = cfg
-	if r.cache != nil {
-		r.cache.cfg = cfg
-	}
 	return cfg, nil
 }
 
@@ -200,17 +241,6 @@ func (r *RunContext) GraphClient() (*graphapi.Client, error) {
 	if r.client != nil {
 		return r.client, nil
 	}
-	if r.cache != nil {
-		if client := r.cache.getClient(); client != nil {
-			r.client = client
-			return client, nil
-		}
-	}
-
-	store, err := r.Store()
-	if err != nil {
-		return nil, err
-	}
 
 	cfg, err := r.Config()
 	if err != nil {
@@ -228,6 +258,27 @@ func (r *RunContext) GraphClient() (*graphapi.Client, error) {
 
 	// Get client config for this account
 	clientCfg := cfg.GetClient(email)
+	key := clientKey{
+		email:        strings.ToLower(email),
+		clientID:     clientCfg.ClientID,
+		tenantID:     clientCfg.TenantID,
+		verbose:      r.Flags.Verbose,
+		noWrite:      r.Flags.NoWrite,
+		noSend:       r.Flags.NoSend,
+		immutableIDs: r.Flags.ImmutableIDs,
+	}
+
+	if r.cache != nil {
+		if client := r.cache.getClient(key); client != nil {
+			r.client = client
+			return client, nil
+		}
+	}
+
+	store, err := r.Store()
+	if err != nil {
+		return nil, err
+	}
 
 	auth := msauth.NewAuthenticator(store, clientCfg.ClientID, clientCfg.TenantID)
 	getCred := auth.GetCredential
@@ -255,7 +306,7 @@ func (r *RunContext) GraphClient() (*graphapi.Client, error) {
 	client.SetImmutableIDs(r.Flags.ImmutableIDs)
 
 	if r.cache != nil {
-		client = r.cache.setClient(client)
+		client = r.cache.setClient(key, client)
 	}
 	r.client = client
 	return client, nil
