@@ -43,14 +43,17 @@ func (c *TodoAttachListCmd) Run(ctx *RunContext) error {
 		return err
 	}
 
+	printer := ctx.Printer()
+	if ctx.Flags.JSON {
+		if len(attachments) == 0 {
+			return printer.PrintJSON([]any{}, 0, "")
+		}
+		return printer.PrintJSON(attachments, len(attachments), "")
+	}
+
 	if len(attachments) == 0 {
 		fmt.Println("No attachments.")
 		return nil
-	}
-
-	printer := ctx.Printer()
-	if ctx.Flags.JSON {
-		return printer.PrintJSON(attachments, len(attachments), "")
 	}
 
 	headers := []string{"ID", "NAME", "TYPE", "SIZE"}
