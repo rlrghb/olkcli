@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -32,9 +36,15 @@ var allowedDownloadHostSuffixes = []string{
 	".svc.ms",                       // Microsoft service endpoints
 }
 
+type proxyFunc func(*http.Request) (*url.URL, error)
+
 // validateGraphURL checks that a pre-authenticated URL from Graph API is safe to use:
 // must be HTTPS, must be a known Microsoft host, must not resolve to loopback/private IPs.
 func validateGraphURL(rawURL string) error {
+	return validateGraphURLWithProxy(rawURL, http.ProxyFromEnvironment)
+}
+
+func validateGraphURLWithProxy(rawURL string, pf proxyFunc) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL")
@@ -60,6 +70,14 @@ func validateGraphURL(rawURL string) error {
 	}
 	if !allowed {
 		return fmt.Errorf("refusing request to untrusted host %q", host)
+	}
+	// Skip local DNS resolution when the request will be routed through a
+	// configured proxy: in enterprise networks, only the proxy may have
+	// external DNS access.
+	if pf != nil {
+		if proxyURL, err := pf(&http.Request{URL: u}); err == nil && proxyURL != nil {
+			return nil
+		}
 	}
 	// Resolve hostname and reject if any resolved IP is loopback/private (SSRF protection)
 	if net.ParseIP(host) == nil {
@@ -95,15 +113,82 @@ func isDeniedIP(ip net.IP) bool {
 	return false
 }
 
-// hardenedDownloadClient returns an http.Client for fetching/uploading to a
-// Graph pre-authenticated URL that (1) re-validates every redirect hop with
+const (
+	// transferTimeout bounds large OneDrive file transfers (up to 2 GB). The global
+	// --timeout (default 60s, max 600s) is intended for normal Graph API requests
+	// and is too short for multi-hundred-megabyte or gigabyte transfers.
+	transferTimeout               = 2 * time.Hour
+	transferDialTimeout           = 30 * time.Second
+	transferTLSHandshakeTimeout   = 15 * time.Second
+	transferResponseHeaderTimeout = 30 * time.Second
+	transferIdleConnTimeout       = 90 * time.Second
+	transferMaxIdleConns          = 100
+)
+
+// transferContext returns a context for a large file transfer that is detached
+// from the short global --timeout deadline while still honouring OS interrupts
+// and a generous upper bound (transferTimeout).
+func transferContext(parent context.Context) (context.Context, context.CancelFunc) {
+	sigCtx, stop := signal.NotifyContext(context.WithoutCancel(parent), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithTimeout(sigCtx, transferTimeout)
+	return ctx, func() {
+		cancel()
+		stop()
+	}
+}
+
+var (
+	sharedDownloadClientOnce sync.Once
+	sharedDownloadClient     *http.Client
+)
+
+// hardenedDownloadClient returns a shared http.Client for fetching/uploading
+// to a Graph pre-authenticated URL that (1) re-validates every redirect hop with
 // validateGraphURL — http.DefaultClient would follow a 302 to an internal host
 // unchecked — and (2) re-checks the actually-dialed IP against isDeniedIP at
 // connect time, closing the DNS-resolve-then-dial (rebinding) TOCTOU that a
 // validation-time lookup alone cannot.
+//
+// The client and its underlying Transport are initialized once and reused
+// across calls so idle connections are pooled rather than leaked in the
+// long-running MCP server.
+// proxyAwareTransport routes requests through an environment proxy when one
+// applies (allowing corporate proxies on private/loopback IPs) and otherwise
+// uses the direct transport whose dialer blocks private/loopback IPs.
+type proxyAwareTransport struct {
+	proxy   proxyFunc
+	direct  *http.Transport
+	proxied *http.Transport
+}
+
+func (t *proxyAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.proxy != nil {
+		proxyURL, err := t.proxy(req)
+		if err != nil {
+			return nil, err
+		}
+		if proxyURL != nil {
+			return t.proxied.RoundTrip(req)
+		}
+	}
+	return t.direct.RoundTrip(req)
+}
+
+func (t *proxyAwareTransport) CloseIdleConnections() {
+	t.direct.CloseIdleConnections()
+	t.proxied.CloseIdleConnections()
+}
+
 func hardenedDownloadClient() *http.Client {
-	dialer := &net.Dialer{Timeout: 30 * time.Second}
-	dialer.Control = func(_, address string, _ syscall.RawConn) error {
+	sharedDownloadClientOnce.Do(func() {
+		sharedDownloadClient = newHardenedDownloadClient(http.ProxyFromEnvironment)
+	})
+	return sharedDownloadClient
+}
+
+func newHardenedDownloadClient(pf proxyFunc) *http.Client {
+	directDialer := &net.Dialer{Timeout: transferDialTimeout}
+	directDialer.Control = func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return err
@@ -113,17 +198,39 @@ func hardenedDownloadClient() *http.Client {
 		}
 		return nil
 	}
+	directTransport := &http.Transport{
+		DialContext:           directDialer.DialContext,
+		TLSHandshakeTimeout:   transferTLSHandshakeTimeout,
+		ResponseHeaderTimeout: transferResponseHeaderTimeout,
+		IdleConnTimeout:       transferIdleConnTimeout,
+		MaxIdleConns:          transferMaxIdleConns,
+		ExpectContinueTimeout: time.Second,
+		ForceAttemptHTTP2:     true,
+	}
+
+	proxyDialer := &net.Dialer{Timeout: transferDialTimeout}
+	proxiedTransport := &http.Transport{
+		Proxy:                 pf,
+		DialContext:           proxyDialer.DialContext,
+		TLSHandshakeTimeout:   transferTLSHandshakeTimeout,
+		ResponseHeaderTimeout: transferResponseHeaderTimeout,
+		IdleConnTimeout:       transferIdleConnTimeout,
+		MaxIdleConns:          transferMaxIdleConns,
+		ExpectContinueTimeout: time.Second,
+		ForceAttemptHTTP2:     true,
+	}
+
 	return &http.Client{
-		Transport: &http.Transport{
-			DialContext:         dialer.DialContext,
-			TLSHandshakeTimeout: 15 * time.Second,
-			ForceAttemptHTTP2:   true,
+		Transport: &proxyAwareTransport{
+			proxy:   pf,
+			direct:  directTransport,
+			proxied: proxiedTransport,
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")
 			}
-			return validateGraphURL(req.URL.String())
+			return validateGraphURLWithProxy(req.URL.String(), pf)
 		},
 	}
 }
