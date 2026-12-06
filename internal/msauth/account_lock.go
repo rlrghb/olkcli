@@ -80,13 +80,18 @@ func accountEpochPath(email string) string {
 }
 
 // readAccountEpoch returns the current cross-process credential epoch for
-// email, or "" if no epoch file has been written yet.
-func readAccountEpoch(email string) string {
+// email. A missing epoch file returns ("", nil); unexpected read errors are
+// returned so callers can fail closed rather than treating an I/O error as an
+// unchanged absent marker.
+func readAccountEpoch(email string) (string, error) {
 	data, err := os.ReadFile(accountEpochPath(email))
 	if err != nil {
-		return ""
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
 	}
-	return string(data)
+	return string(data), nil
 }
 
 // InvalidateAccountEpoch writes a new random epoch marker for email so any
