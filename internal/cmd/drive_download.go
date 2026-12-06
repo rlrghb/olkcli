@@ -66,9 +66,12 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 	filename := sanitizeFilename(item.Name)
 	destPath := filepath.Join(c.Output, filename)
 
+	txCtx, txCancel := transferContext(ctx.Ctx)
+	defer txCancel()
+
 	if item.Size <= maxSmallDownload {
 		// Small file: in-memory download
-		content, err := client.DownloadDriveItem(ctx.Ctx, driveID, c.ID)
+		content, err := client.DownloadDriveItem(txCtx, driveID, c.ID)
 		if err != nil {
 			return err
 		}
@@ -97,7 +100,7 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 		os.Remove(finalPath)
 	}
 
-	req, err := http.NewRequestWithContext(ctx.Ctx, http.MethodGet, item.DownloadURL, http.NoBody)
+	req, err := http.NewRequestWithContext(txCtx, http.MethodGet, item.DownloadURL, http.NoBody)
 	if err != nil {
 		cleanupFile()
 		return fmt.Errorf("creating download request failed")
