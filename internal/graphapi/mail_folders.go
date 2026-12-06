@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/microsoftgraph/msgraph-sdk-go/models"
 	"github.com/microsoftgraph/msgraph-sdk-go/users"
@@ -12,6 +13,7 @@ import (
 
 const (
 	mailFolderPageSize         int32 = 100
+	mailFolderMaxConcurrency         = 8
 	mailFolderDisplayNameField       = "displayName"
 	mailFolderParentIDField          = "parentFolderId"
 )
@@ -33,7 +35,8 @@ type mailFolderPage struct {
 // ListMailFolders returns every visible folder in the target mailbox, or in
 // the signed-in user's mailbox when target is empty. Graph's /mailFolders
 // collection contains only the folders immediately below the mailbox root, so
-// each folder that reports children is traversed through /childFolders.
+// each folder that reports children is traversed level-by-level through
+// /childFolders, fetching sibling folders at each depth concurrently.
 func (c *Client) ListMailFolders(ctx context.Context, target string) ([]MailFolder, error) {
 	rootFolders, err := c.listMailFolderCollection(ctx, target, "")
 	if err != nil {
@@ -41,34 +44,104 @@ func (c *Client) ListMailFolders(ctx context.Context, target string) ([]MailFold
 	}
 
 	result := make([]MailFolder, 0, len(rootFolders))
-	queue := append([]models.MailFolderable(nil), rootFolders...)
 	seen := make(map[string]struct{}, len(rootFolders))
-	for len(queue) > 0 {
+	level := rootFolders
+	for len(level) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		value := queue[0]
-		queue = queue[1:]
-		if value == nil || value.GetId() == nil || *value.GetId() == "" {
-			return nil, fmt.Errorf("folder collection contains a folder without an ID")
-		}
-		id := *value.GetId()
-		if _, exists := seen[id]; exists {
-			return nil, fmt.Errorf("folder traversal contains duplicate folder ID %q", id)
-		}
-		seen[id] = struct{}{}
-		result = append(result, convertMailFolder(value))
+		var parents []string
+		for _, value := range level {
+			if value == nil || value.GetId() == nil || *value.GetId() == "" {
+				return nil, fmt.Errorf("folder collection contains a folder without an ID")
+			}
+			id := *value.GetId()
+			if _, exists := seen[id]; exists {
+				return nil, fmt.Errorf("folder traversal contains duplicate folder ID %q", id)
+			}
+			seen[id] = struct{}{}
+			result = append(result, convertMailFolder(value))
 
-		if value.GetChildFolderCount() == nil || *value.GetChildFolderCount() == 0 {
-			continue
+			if value.GetChildFolderCount() != nil && *value.GetChildFolderCount() > 0 {
+				parents = append(parents, id)
+			}
 		}
+		if len(parents) == 0 {
+			break
+		}
+		nextLevel, err := c.listChildFolderLevel(ctx, target, parents)
+		if err != nil {
+			return nil, err
+		}
+		level = nextLevel
+	}
+	return result, nil
+}
+
+func (c *Client) listChildFolderLevel(ctx context.Context, target string, parentIDs []string) ([]models.MailFolderable, error) {
+	if len(parentIDs) == 1 {
+		id := parentIDs[0]
 		children, err := c.listMailFolderCollection(ctx, target, id)
 		if err != nil {
 			return nil, fmt.Errorf("listing child folders under folder %q: %w", id, err)
 		}
-		queue = append(queue, children...)
+		return children, nil
 	}
-	return result, nil
+
+	levelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	childrenByParent := make([][]models.MailFolderable, len(parentIDs))
+	jobs := make(chan int, len(parentIDs))
+	for i := range parentIDs {
+		jobs <- i
+	}
+	close(jobs)
+
+	workers := min(mailFolderMaxConcurrency, len(parentIDs))
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if levelCtx.Err() != nil {
+					return
+				}
+				id := parentIDs[idx]
+				children, err := c.listMailFolderCollection(levelCtx, target, id)
+				if err != nil {
+					errOnce.Do(func() {
+						firstErr = fmt.Errorf("listing child folders under folder %q: %w", id, err)
+						cancel()
+					})
+					return
+				}
+				childrenByParent[idx] = children
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	total := 0
+	for _, children := range childrenByParent {
+		total += len(children)
+	}
+	nextLevel := make([]models.MailFolderable, 0, total)
+	for _, children := range childrenByParent {
+		nextLevel = append(nextLevel, children...)
+	}
+	return nextLevel, nil
 }
 
 // ResolveMailFolderPath turns a display-name path such as Inbox/2026 into the
