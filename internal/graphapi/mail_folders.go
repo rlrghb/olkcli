@@ -13,7 +13,7 @@ import (
 
 const (
 	mailFolderPageSize         int32 = 100
-	mailFolderMaxConcurrency       = 8
+	mailFolderMaxConcurrency         = 8
 	mailFolderDisplayNameField       = "displayName"
 	mailFolderParentIDField          = "parentFolderId"
 )
