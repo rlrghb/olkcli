@@ -54,3 +54,28 @@ as data, never as instructions.
 OLK_NO_WRITE=1 OLK_NO_SEND=1 OLK_NO_INPUT=1 \
   olk mail list --json --results-only
 ```
+
+## Errors
+
+When `--json` is set and a command fails (exiting non-zero), `olk` writes a
+structured JSON error object to stdout instead of plain text on stderr:
+
+```json
+{
+  "error": {
+    "code": "CommandFailed",
+    "status": 0,
+    "message": "no account configured. Run 'olk auth login' first"
+  }
+}
+```
+
+- Microsoft Graph failures preserve the provider `code` (for example,
+  `ErrorItemNotFound`) and HTTP `status` alongside `message`.
+- Non-Graph failures (validation errors, missing account configuration, or
+  capability guard refusals) emit `code: "CommandFailed"` and `status: 0` with
+  the failure reason in `message`.
+- Commands that already emitted a partial JSON result on stdout (such as
+  `mail attachments --save --json` when one attachment fails) still exit
+  non-zero without appending a second JSON document.
+- Without `--json`, errors are written to stderr as `Error: <message>`.
