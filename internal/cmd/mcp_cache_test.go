@@ -127,7 +127,6 @@ func TestRunContextWithMCPCacheReusesStoreConfigAndClient(t *testing.T) {
 	if c1 != c2 {
 		t.Error("expected GraphClient() to reuse cached Graph client across RunContexts")
 	}
-
 }
 
 func writeTestConfig(t *testing.T, defaultAccount string) {
