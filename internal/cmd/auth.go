@@ -213,6 +213,7 @@ func (c *AuthCleanCmd) Run(ctx *RunContext) error {
 				if err := auth.Store.Delete(key); err != nil {
 					fmt.Fprintf(os.Stderr, "warning: could not remove orphaned token %s: %s\n", outfmt.Sanitize(key), outfmt.Sanitize(err.Error()))
 				} else {
+					_ = msauth.InvalidateAccountEpoch(strings.TrimPrefix(key, "olk:token:"))
 					orphaned++
 				}
 			}
