@@ -6,7 +6,10 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestListMailFoldersTraversesVisibleChildren(t *testing.T) {
@@ -52,6 +55,114 @@ func TestListMailFoldersTraversesVisibleChildren(t *testing.T) {
 	}
 	if folders[2].ParentFolderID != "inbox-id" || folders[2].ChildFolderCount != 1 {
 		t.Errorf("converted child folder = %#v, want parent and child count", folders[2])
+	}
+}
+
+func TestListMailFoldersFetchesSiblingLevelsConcurrently(t *testing.T) {
+	var level1InFlight atomic.Int32
+	level1Ready := make(chan struct{})
+	var level1Once sync.Once
+
+	var level2InFlight atomic.Int32
+	level2Ready := make(chan struct{})
+	var level2Once sync.Once
+
+	client := testGraphClient(t, func(req *http.Request) *http.Response {
+		switch req.URL.Path {
+		case "/v1.0/me/mailFolders":
+			return graphJSONResponse(req, `{"value":[
+				{"id":"a","displayName":"A","childFolderCount":1},
+				{"id":"b","displayName":"B","childFolderCount":1},
+				{"id":"c","displayName":"C","childFolderCount":1}
+			]}`)
+		case "/v1.0/me/mailFolders/a/childFolders",
+			"/v1.0/me/mailFolders/b/childFolders",
+			"/v1.0/me/mailFolders/c/childFolders":
+			if level1InFlight.Add(1) == 3 {
+				level1Once.Do(func() { close(level1Ready) })
+			}
+			select {
+			case <-level1Ready:
+			case <-req.Context().Done():
+				return replyDraftErrorResponse(req, http.StatusRequestTimeout, "Canceled", "context canceled")
+			case <-time.After(2 * time.Second):
+				t.Errorf("timed out waiting for concurrent level-1 childFolders requests; inFlight=%d", level1InFlight.Load())
+			}
+			switch req.URL.Path {
+			case "/v1.0/me/mailFolders/a/childFolders":
+				return graphJSONResponse(req, `{"value":[{"id":"a1","displayName":"A1","parentFolderId":"a","childFolderCount":1}]}`)
+			case "/v1.0/me/mailFolders/b/childFolders":
+				return graphJSONResponse(req, `{"value":[{"id":"b1","displayName":"B1","parentFolderId":"b","childFolderCount":1}]}`)
+			default:
+				return graphJSONResponse(req, `{"value":[{"id":"c1","displayName":"C1","parentFolderId":"c","childFolderCount":0}]}`)
+			}
+		case "/v1.0/me/mailFolders/a1/childFolders",
+			"/v1.0/me/mailFolders/b1/childFolders":
+			if level2InFlight.Add(1) == 2 {
+				level2Once.Do(func() { close(level2Ready) })
+			}
+			select {
+			case <-level2Ready:
+			case <-req.Context().Done():
+				return replyDraftErrorResponse(req, http.StatusRequestTimeout, "Canceled", "context canceled")
+			case <-time.After(2 * time.Second):
+				t.Errorf("timed out waiting for concurrent level-2 childFolders requests; inFlight=%d", level2InFlight.Load())
+			}
+			if req.URL.Path == "/v1.0/me/mailFolders/a1/childFolders" {
+				return graphJSONResponse(req, `{"value":[{"id":"a2","displayName":"A2","parentFolderId":"a1","childFolderCount":0}]}`)
+			}
+			return graphJSONResponse(req, `{"value":[{"id":"b2","displayName":"B2","parentFolderId":"b1","childFolderCount":0}]}`)
+		default:
+			t.Errorf("unexpected Graph request: %s", req.URL)
+			return replyDraftErrorResponse(req, http.StatusNotFound, "NotFound", "unexpected request")
+		}
+	})
+
+	folders, err := client.ListMailFolders(context.Background(), "")
+	if err != nil {
+		t.Fatalf("ListMailFolders() error = %v", err)
+	}
+	if got, want := folderIDs(folders), []string{"a", "b", "c", "a1", "b1", "c1", "a2", "b2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("folder IDs = %v, want deterministic breadth-first order %v", got, want)
+	}
+}
+
+func TestListMailFoldersCancelsSiblingsOnError(t *testing.T) {
+	siblingCanceled := make(chan struct{})
+	var cancelOnce sync.Once
+
+	client := testGraphClient(t, func(req *http.Request) *http.Response {
+		switch req.URL.Path {
+		case "/v1.0/me/mailFolders":
+			return graphJSONResponse(req, `{"value":[
+				{"id":"a","displayName":"A","childFolderCount":1},
+				{"id":"b","displayName":"B","childFolderCount":1}
+			]}`)
+		case "/v1.0/me/mailFolders/a/childFolders":
+			return replyDraftErrorResponse(req, http.StatusInternalServerError, "ErrorInternalServerError", "boom")
+		case "/v1.0/me/mailFolders/b/childFolders":
+			select {
+			case <-req.Context().Done():
+				cancelOnce.Do(func() { close(siblingCanceled) })
+				return replyDraftErrorResponse(req, http.StatusRequestTimeout, "Canceled", "context canceled")
+			case <-time.After(2 * time.Second):
+				t.Errorf("timed out waiting for sibling request cancellation")
+				return graphJSONResponse(req, `{"value":[]}`)
+			}
+		default:
+			t.Errorf("unexpected Graph request: %s", req.URL)
+			return replyDraftErrorResponse(req, http.StatusNotFound, "NotFound", "unexpected request")
+		}
+	})
+
+	_, err := client.ListMailFolders(context.Background(), "")
+	if err == nil || !strings.Contains(err.Error(), `listing child folders under folder "a"`) {
+		t.Fatalf("ListMailFolders() error = %v, want child folder error for folder a", err)
+	}
+	select {
+	case <-siblingCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected sibling request context to be canceled after error")
 	}
 }
 
