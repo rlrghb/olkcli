@@ -56,6 +56,7 @@ type CachedTokenCredential struct {
 
 	mu    sync.Mutex
 	token azcore.AccessToken
+	epoch string
 }
 
 // NewCachedTokenCredential creates a CachedTokenCredential bound to auth and email.
@@ -67,23 +68,30 @@ func NewCachedTokenCredential(auth *Authenticator, email string) *CachedTokenCre
 }
 
 // GetToken returns the cached access token when it is still valid beyond the
-// refresh margin, otherwise refreshing via Authenticator.GetCredential.
+// refresh margin and no cross-process sign-out or re-login has bumped the
+// account epoch, otherwise reloading via Authenticator.GetCredential.
 func (c *CachedTokenCredential) GetToken(ctx context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.token.Token != "" && time.Now().Add(tokenRefreshMargin).Before(c.token.ExpiresOn) {
+	currentEpoch := readAccountEpoch(c.email)
+	if c.token.Token != "" && currentEpoch == c.epoch && time.Now().Add(tokenRefreshMargin).Before(c.token.ExpiresOn) {
 		return c.token, nil
 	}
 
 	cred, err := c.auth.GetCredential(ctx, c.email)
 	if err != nil {
+		c.token = azcore.AccessToken{}
+		c.epoch = currentEpoch
 		return azcore.AccessToken{}, err
 	}
 	tok, err := cred.GetToken(ctx, opts)
 	if err != nil {
+		c.token = azcore.AccessToken{}
+		c.epoch = currentEpoch
 		return azcore.AccessToken{}, err
 	}
 	c.token = tok
+	c.epoch = currentEpoch
 	return tok, nil
 }
