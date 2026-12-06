@@ -132,3 +132,112 @@ func TestRunContextWithMCPCacheReusesStoreConfigAndClient(t *testing.T) {
 	// Ensure secrets.Store interface is satisfied without extra allocations.
 	var _ secrets.Store = s1
 }
+
+func writeTestConfig(t *testing.T, defaultAccount string) {
+	t.Helper()
+	cfgData, err := json.Marshal(&config.Config{
+		DefaultAccount: defaultAccount,
+		Clients:        map[string]config.Client{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.ConfigFilePath(), cfgData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunContextWithMCPCacheObservesConfigCreatedAfterEmpty(t *testing.T) {
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+
+	const email = "alice@example.com"
+	memStore := &memSecretsStore{data: map[string]string{}}
+	if err := msauth.StoreToken(memStore, email, &msauth.TokenData{
+		AccessToken:  "at-alice",
+		RefreshToken: "rt-alice",
+		ExpiresAt:    time.Now().Add(45 * time.Minute),
+		Email:        email,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cache := &mcpCache{store: memStore}
+	r1 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	if _, err := r1.GraphClient(); err == nil {
+		t.Fatal("expected GraphClient to fail when config does not exist yet")
+	}
+
+	// Simulate `olk auth login` creating config.json after the server started.
+	writeTestConfig(t, email)
+
+	r2 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	c2, err := r2.GraphClient()
+	if err != nil {
+		t.Fatalf("r2.GraphClient after config created: %v", err)
+	}
+	if c2 == nil {
+		t.Fatal("expected non-nil GraphClient after config created")
+	}
+}
+
+func TestRunContextWithMCPCacheRekeysClientOnDefaultAccountChange(t *testing.T) {
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+
+	const alice = "alice@example.com"
+	const bob = "bob-updated@example.com"
+	memStore := &memSecretsStore{data: map[string]string{}}
+	for _, acct := range []struct{ email, at string }{
+		{alice, "at-alice"},
+		{bob, "at-bob"},
+	} {
+		if err := msauth.StoreToken(memStore, acct.email, &msauth.TokenData{
+			AccessToken:  acct.at,
+			RefreshToken: "rt-" + acct.email,
+			ExpiresAt:    time.Now().Add(45 * time.Minute),
+			Email:        acct.email,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeTestConfig(t, alice)
+	cache := &mcpCache{store: memStore}
+
+	r1 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	c1, err := r1.GraphClient()
+	if err != nil {
+		t.Fatalf("r1.GraphClient: %v", err)
+	}
+
+	// Same default account: client is reused.
+	r2 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	c2, err := r2.GraphClient()
+	if err != nil {
+		t.Fatalf("r2.GraphClient: %v", err)
+	}
+	if c1 != c2 {
+		t.Fatal("expected GraphClient to be reused when default account is unchanged")
+	}
+
+	// Change default account in config.json.
+	writeTestConfig(t, bob)
+
+	r3 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	c3, err := r3.GraphClient()
+	if err != nil {
+		t.Fatalf("r3.GraphClient after account change: %v", err)
+	}
+	if c3 == c1 {
+		t.Fatal("expected a new GraphClient when default account changed")
+	}
+
+	// Subsequent call for the new default account reuses the new client.
+	r4 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	c4, err := r4.GraphClient()
+	if err != nil {
+		t.Fatalf("r4.GraphClient: %v", err)
+	}
+	if c4 != c3 {
+		t.Fatal("expected GraphClient for new default account to be cached")
+	}
+}
