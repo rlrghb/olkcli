@@ -68,7 +68,7 @@ func TestKeyringConfigSeparatesADevelopmentNamespace(t *testing.T) {
 
 func newFileStore(t *testing.T) *KeyringStore {
 	t.Helper()
-	ring, err := openKeyring(keyring.Config{
+	ring, err := openKeyring(&keyring.Config{
 		ServiceName:      config.Namespace,
 		AllowedBackends:  []keyring.BackendType{keyring.FileBackend},
 		FileDir:          t.TempDir(),
