@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,13 +97,17 @@ func TestAuthCleanOrphanedTokenFailsWhenEpochWriteFails(t *testing.T) {
 		t.Fatalf("initial GetToken: %v", err)
 	}
 
-	// Point cache dirs at a regular file so InvalidateAccountEpoch fails.
-	blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
-	if err := os.WriteFile(blockingFile, []byte("x"), 0o600); err != nil {
+	// Create the epoch marker path as a directory so lockAccount succeeds
+	// while InvalidateAccountEpoch fails on atomic rename (EISDIR).
+	userCacheDir, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatalf("UserCacheDir: %v", err)
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(email)))
+	epochPath := filepath.Join(userCacheDir, config.Namespace, "locks", hex.EncodeToString(sum[:16])+".epoch")
+	if err := os.MkdirAll(epochPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_CACHE_HOME", blockingFile)
-	t.Setenv("HOME", blockingFile)
 
 	runCtx := &RunContext{
 		Ctx:   context.Background(),
@@ -119,13 +125,14 @@ func TestAuthCleanOrphanedTokenFailsWhenEpochWriteFails(t *testing.T) {
 		t.Errorf("error = %v, want recovery guidance mentioning MCP server", err)
 	}
 
-	// Restore a writable cache directory and retry cleanup: because the token
-	// was kept in the store on epoch failure, retrying cleans it up and
+	// Remove the blocking directory and retry cleanup: because the token was
+	// kept in the store on epoch failure, retrying cleans it up and
 	// invalidates the previously cached credential.
-	t.Setenv("XDG_CACHE_HOME", cacheDir)
-	t.Setenv("HOME", cacheDir)
+	if err := os.Remove(epochPath); err != nil {
+		t.Fatal(err)
+	}
 	if err := (&AuthCleanCmd{}).Run(runCtx); err != nil {
-		t.Fatalf("retry AuthCleanCmd.Run after fixing cache dir: %v", err)
+		t.Fatalf("retry AuthCleanCmd.Run after fixing epoch path: %v", err)
 	}
 	if _, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{}); err == nil {
 		t.Fatal("expected previously cached credential to fail after recovery cleanup")
