@@ -247,3 +247,61 @@ func TestCachedTokenCredentialReusesMemoryAndRefreshesOnExpiry(t *testing.T) {
 		t.Errorf("token endpoint called %d times, want 1", tokenCalls.Load())
 	}
 }
+
+func TestCachedTokenCredentialInvalidatedOnLogout(t *testing.T) {
+	isolateLocks(t)
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+
+	store := newLockedStore()
+	const email = "user@example.com"
+	if err := StoreToken(store, email, &TokenData{
+		AccessToken:  "at-initial",
+		RefreshToken: "rt0",
+		ExpiresAt:    time.Now().Add(45 * time.Minute),
+		Email:        email,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	serverAuth := NewAuthenticator(store, testClientID, testTenantID)
+	cred, err := serverAuth.GetCachedCredential(context.Background(), email)
+	if err != nil {
+		t.Fatalf("GetCachedCredential: %v", err)
+	}
+
+	tok, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{})
+	if err != nil || tok.Token != "at-initial" {
+		t.Fatalf("initial GetToken = (%q, %v), want (at-initial, nil)", tok.Token, err)
+	}
+
+	// Simulate another process signing out of the same account.
+	otherProcessAuth := NewAuthenticator(store, testClientID, testTenantID)
+	if err := otherProcessAuth.Logout(email); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+
+	if _, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{}); err == nil {
+		t.Fatal("expected GetToken to fail after cross-process Logout, but it returned a cached token")
+	}
+
+	// If the account signs back in, the cached credential must pick up the new token.
+	if err := StoreToken(store, email, &TokenData{
+		AccessToken:  "at-relogin",
+		RefreshToken: "rt1",
+		ExpiresAt:    time.Now().Add(45 * time.Minute),
+		Email:        email,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := InvalidateAccountEpoch(email); err != nil {
+		t.Fatal(err)
+	}
+
+	tok2, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{})
+	if err != nil {
+		t.Fatalf("GetToken after re-login: %v", err)
+	}
+	if tok2.Token != "at-relogin" {
+		t.Errorf("Token after re-login = %q, want at-relogin", tok2.Token)
+	}
+}
