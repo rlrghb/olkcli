@@ -1,8 +1,16 @@
 # olk — Microsoft Outlook in Your Terminal
 
 `olk` is a scriptable CLI and MCP server for Outlook mail, calendars, contacts,
-tasks, and OneDrive through Microsoft Graph. It works with personal Outlook.com
-accounts and enterprise Microsoft 365 accounts.
+tasks, and OneDrive, powered by Microsoft Graph.
+
+- **For AI agents:** Give your AI agent access to email, calendars, contacts,
+  tasks, and OneDrive through MCP or the CLI.
+- **For terminal users:** Turbocharge your Outlook workflows with commands
+  you can run interactively or combine with shell scripts.
+- **What it enables:** Summarize unread mail, find time for a meeting, draft a
+  reply, track tasks, or find a file from your terminal or AI agent.
+- **Works with:** Personal Outlook.com, Hotmail, and Live accounts, plus work
+  and school Microsoft 365 accounts.
 
 ## Install
 
@@ -39,6 +47,18 @@ For work/school accounts and enterprise-only features:
 ```bash
 olk auth login --enterprise
 ```
+
+### Connect an AI agent
+
+- **OpenClaw:** Install the [olk skill from ClawHub](https://clawhub.ai/rlrghb/skills/olk).
+- **Claude Code:** Run `claude mcp add --scope user outlook -- olk mcp`.
+- **Codex:** Run `codex mcp add outlook -- olk mcp`.
+- **Other MCP clients:** Find `io.github.rlrghb/outlook` in the
+  [official MCP Registry](https://registry.modelcontextprotocol.io/), or
+  configure your client to run `olk mcp`.
+
+MCP exposes read tools by default; write, send, and destructive tools require
+explicit opt-in. See [MCP and AI agents](docs/mcp.md) for details.
 
 ## Common commands
 
