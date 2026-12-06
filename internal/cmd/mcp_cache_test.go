@@ -11,7 +11,6 @@ import (
 
 	"github.com/rlrghb/olkcli/internal/config"
 	"github.com/rlrghb/olkcli/internal/msauth"
-	"github.com/rlrghb/olkcli/internal/secrets"
 )
 
 type memSecretsStore struct {
@@ -129,8 +128,6 @@ func TestRunContextWithMCPCacheReusesStoreConfigAndClient(t *testing.T) {
 		t.Error("expected GraphClient() to reuse cached Graph client across RunContexts")
 	}
 
-	// Ensure secrets.Store interface is satisfied without extra allocations.
-	var _ secrets.Store = s1
 }
 
 func writeTestConfig(t *testing.T, defaultAccount string) {
