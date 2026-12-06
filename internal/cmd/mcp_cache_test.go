@@ -237,3 +237,61 @@ func TestRunContextWithMCPCacheRekeysClientOnDefaultAccountChange(t *testing.T) 
 		t.Fatal("expected GraphClient for new default account to be cached")
 	}
 }
+
+func TestRunContextWithMCPCacheDetectsSameSizeSameTimestampConfigReplacement(t *testing.T) {
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+
+	const alice = "alice@example.com"
+	const bobby = "bobby@example.com" // exact same byte length as alice
+	memStore := &memSecretsStore{data: map[string]string{}}
+	for _, acct := range []struct{ email, at string }{
+		{alice, "at-alice"},
+		{bobby, "at-bobby"},
+	} {
+		if err := msauth.StoreToken(memStore, acct.email, &msauth.TokenData{
+			AccessToken:  acct.at,
+			RefreshToken: "rt-" + acct.email,
+			ExpiresAt:    time.Now().Add(45 * time.Minute),
+			Email:        acct.email,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeTestConfig(t, alice)
+	cfgPath := config.ConfigFilePath()
+	origInfo, err := os.Lstat(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cache := &mcpCache{store: memStore}
+	r1 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	c1, err := r1.GraphClient()
+	if err != nil {
+		t.Fatalf("r1.GraphClient: %v", err)
+	}
+
+	// Replace config with a same-size file and preserve the original timestamp.
+	writeTestConfig(t, bobby)
+	if err := os.Chtimes(cfgPath, origInfo.ModTime(), origInfo.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	newInfo, err := os.Lstat(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newInfo.Size() != origInfo.Size() || !newInfo.ModTime().Equal(origInfo.ModTime()) {
+		t.Fatalf("test setup failed to preserve size (%d vs %d) and mtime (%v vs %v)",
+			newInfo.Size(), origInfo.Size(), newInfo.ModTime(), origInfo.ModTime())
+	}
+
+	r2 := &RunContext{Ctx: context.Background(), Flags: &RootFlags{}, cache: cache}
+	c2, err := r2.GraphClient()
+	if err != nil {
+		t.Fatalf("r2.GraphClient: %v", err)
+	}
+	if c2 == c1 {
+		t.Fatal("expected a new GraphClient after same-size, same-timestamp config replacement")
+	}
+}
