@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -69,12 +70,38 @@ func (s *SelectFields) UnmarshalText(value []byte) error {
 	return nil
 }
 
+// mcpCache holds long-lived dependencies shared across MCP tool calls in a
+// single server instance so each call does not reopen the keyring, reload
+// config from disk, or rebuild the Graph client and its HTTP transport.
+type mcpCache struct {
+	mu     sync.Mutex
+	store  secrets.Store
+	cfg    *config.Config
+	client *graphapi.Client
+}
+
+func (c *mcpCache) getClient() *graphapi.Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.client
+}
+
+func (c *mcpCache) setClient(client *graphapi.Client) *graphapi.Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client == nil {
+		c.client = client
+	}
+	return c.client
+}
+
 type RunContext struct {
 	Ctx    context.Context
 	Flags  *RootFlags
 	client *graphapi.Client
 	store  secrets.Store
 	cfg    *config.Config
+	cache  *mcpCache  // non-nil for MCP tool calls; caches store, cfg, client across calls
 	saves  *saveScope // set for MCP tool calls; nil for the CLI
 	// stdinIsProtocol marks an MCP tool call, whose stdin is the client's
 	// connection rather than input for the command.
@@ -110,11 +137,22 @@ func (r *RunContext) Store() (secrets.Store, error) {
 	if r.store != nil {
 		return r.store, nil
 	}
+	if r.cache != nil {
+		r.cache.mu.Lock()
+		defer r.cache.mu.Unlock()
+		if r.cache.store != nil {
+			r.store = r.cache.store
+			return r.store, nil
+		}
+	}
 	store, err := secrets.NewKeyringStore()
 	if err != nil {
 		return nil, fmt.Errorf("initializing keyring: %w", err)
 	}
 	r.store = store
+	if r.cache != nil {
+		r.cache.store = store
+	}
 	return store, nil
 }
 
@@ -123,11 +161,22 @@ func (r *RunContext) Config() (*config.Config, error) {
 	if r.cfg != nil {
 		return r.cfg, nil
 	}
+	if r.cache != nil {
+		r.cache.mu.Lock()
+		defer r.cache.mu.Unlock()
+		if r.cache.cfg != nil {
+			r.cfg = r.cache.cfg
+			return r.cfg, nil
+		}
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
 	r.cfg = cfg
+	if r.cache != nil {
+		r.cache.cfg = cfg
+	}
 	return cfg, nil
 }
 
@@ -150,6 +199,12 @@ func (r *RunContext) Authenticator(clientID, tenantID string) (*msauth.Authentic
 func (r *RunContext) GraphClient() (*graphapi.Client, error) {
 	if r.client != nil {
 		return r.client, nil
+	}
+	if r.cache != nil {
+		if client := r.cache.getClient(); client != nil {
+			r.client = client
+			return client, nil
+		}
 	}
 
 	store, err := r.Store()
@@ -175,7 +230,11 @@ func (r *RunContext) GraphClient() (*graphapi.Client, error) {
 	clientCfg := cfg.GetClient(email)
 
 	auth := msauth.NewAuthenticator(store, clientCfg.ClientID, clientCfg.TenantID)
-	cred, err := auth.GetCredential(r.Ctx, email)
+	getCred := auth.GetCredential
+	if r.cache != nil {
+		getCred = auth.GetCachedCredential
+	}
+	cred, err := getCred(r.Ctx, email)
 	if err != nil {
 		return nil, fmt.Errorf("getting credentials: %w", err)
 	}
@@ -195,6 +254,9 @@ func (r *RunContext) GraphClient() (*graphapi.Client, error) {
 	client.SetGuards(r.Flags.NoWrite, r.Flags.NoSend)
 	client.SetImmutableIDs(r.Flags.ImmutableIDs)
 
+	if r.cache != nil {
+		client = r.cache.setClient(client)
+	}
 	r.client = client
 	return client, nil
 }
