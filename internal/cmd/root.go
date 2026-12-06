@@ -446,12 +446,14 @@ func writeCommandError(
 		code, status := graphapi.ErrorMetadata(err)
 		value := struct {
 			Error struct {
-				Code   string `json:"code"`
-				Status int    `json:"status"`
+				Code    string `json:"code"`
+				Status  int    `json:"status"`
+				Message string `json:"message,omitempty"`
 			} `json:"error"`
 		}{}
 		value.Error.Code = code
 		value.Error.Status = status
+		value.Error.Message = outfmt.SanitizeMultiline(err.Error())
 		if encodeErr := json.NewEncoder(stdout).Encode(value); encodeErr != nil {
 			fmt.Fprintln(stderr, "Error: JSON error output failed")
 		}
