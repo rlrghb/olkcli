@@ -242,15 +242,16 @@ func (a *Authenticator) Logout(email string) error {
 	}
 	defer unlock()
 
+	// Invalidate any running MCP server's cached credential before deleting the
+	// keyring entry. If this fails, the token stays in the keyring so the user
+	// can fix the cache directory (or stop the MCP server) and retry cleanly.
+	if err := InvalidateAccountEpoch(email); err != nil {
+		return fmt.Errorf("invalidating account epoch for %s (stop any running MCP server or fix the cache directory and retry): %w", email, err)
+	}
+
 	// Delete token from keyring.
 	if err := a.Store.Delete(secrets.TokenKey(email)); err != nil {
 		return fmt.Errorf("deleting token for %s: %w", email, err)
-	}
-
-	// Invalidate cached credentials as soon as the keyring token is gone,
-	// even if removing the account metadata file fails below.
-	if err := InvalidateAccountEpoch(email); err != nil {
-		return fmt.Errorf("invalidating account epoch for %s: %w", email, err)
 	}
 
 	// Remove account file.
@@ -259,6 +260,24 @@ func (a *Authenticator) Logout(email string) error {
 		return fmt.Errorf("removing account file for %s: %w", email, err)
 	}
 
+	return nil
+}
+
+// CleanOrphanedToken removes an orphaned keyring token under the per-account
+// lock and invalidates any running MCP server's cached credential first.
+func (a *Authenticator) CleanOrphanedToken(email string) error {
+	unlock, err := lockAccount(context.Background(), email)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err := InvalidateAccountEpoch(email); err != nil {
+		return fmt.Errorf("invalidating cached credentials for %s (stop any running MCP server or fix the cache directory and retry): %w", email, err)
+	}
+	if err := a.Store.Delete(secrets.TokenKey(email)); err != nil {
+		return fmt.Errorf("removing orphaned token for %s: %w", email, err)
+	}
 	return nil
 }
 
