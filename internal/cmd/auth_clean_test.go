@@ -115,4 +115,19 @@ func TestAuthCleanOrphanedTokenFailsWhenEpochWriteFails(t *testing.T) {
 	if !strings.Contains(err.Error(), "invalidating cached credentials") {
 		t.Errorf("error = %v, want mention of invalidating cached credentials", err)
 	}
+	if !strings.Contains(err.Error(), "MCP server") {
+		t.Errorf("error = %v, want recovery guidance mentioning MCP server", err)
+	}
+
+	// Restore a writable cache directory and retry cleanup: because the token
+	// was kept in the store on epoch failure, retrying cleans it up and
+	// invalidates the previously cached credential.
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+	t.Setenv("HOME", cacheDir)
+	if err := (&AuthCleanCmd{}).Run(runCtx); err != nil {
+		t.Fatalf("retry AuthCleanCmd.Run after fixing cache dir: %v", err)
+	}
+	if _, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{}); err == nil {
+		t.Fatal("expected previously cached credential to fail after recovery cleanup")
+	}
 }
