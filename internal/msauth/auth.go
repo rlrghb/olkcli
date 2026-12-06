@@ -247,14 +247,16 @@ func (a *Authenticator) Logout(email string) error {
 		return fmt.Errorf("deleting token for %s: %w", email, err)
 	}
 
+	// Invalidate cached credentials as soon as the keyring token is gone,
+	// even if removing the account metadata file fails below.
+	if err := InvalidateAccountEpoch(email); err != nil {
+		return fmt.Errorf("invalidating account epoch for %s: %w", email, err)
+	}
+
 	// Remove account file.
 	acctFile := accountFilePath(email)
 	if err := os.Remove(acctFile); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("removing account file for %s: %w", email, err)
-	}
-
-	if err := InvalidateAccountEpoch(email); err != nil {
-		return fmt.Errorf("invalidating account epoch for %s: %w", email, err)
 	}
 
 	return nil
