@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -25,6 +26,10 @@ func statusResponse(req *http.Request, code int) *http.Response {
 }
 
 func TestUploadChunks(t *testing.T) {
+	prevDelay := chunkRetryBaseDelay
+	chunkRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { chunkRetryBaseDelay = prevDelay })
+
 	data := bytes.Repeat([]byte("x"), 100)
 	for _, tc := range []struct {
 		name      string
@@ -105,4 +110,129 @@ func TestTransportFailureNamesTheKind(t *testing.T) {
 			t.Errorf("leaked: %v", got)
 		}
 	}
+}
+
+func TestHardenedDownloadClientSharedAndTimeouts(t *testing.T) {
+	c1 := hardenedDownloadClient()
+	c2 := hardenedDownloadClient()
+	if c1 != c2 || c1.Transport != c2.Transport {
+		t.Fatalf("hardenedDownloadClient() should reuse a shared client and transport across calls")
+	}
+	tr, ok := c1.Transport.(*proxyAwareTransport)
+	if !ok {
+		t.Fatalf("Transport = %T, want *proxyAwareTransport", c1.Transport)
+	}
+	for name, sub := range map[string]*http.Transport{"direct": tr.direct, "proxied": tr.proxied} {
+		if sub.ResponseHeaderTimeout <= 0 {
+			t.Errorf("%s ResponseHeaderTimeout = %v, want > 0", name, sub.ResponseHeaderTimeout)
+		}
+		if sub.IdleConnTimeout <= 0 {
+			t.Errorf("%s IdleConnTimeout = %v, want > 0", name, sub.IdleConnTimeout)
+		}
+	}
+	if tr.proxied.Proxy == nil {
+		t.Error("proxied transport Proxy func is nil, want proxy support")
+	}
+}
+
+func TestTransferContextDetachesParentDeadline(t *testing.T) {
+	parent, parentCancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer parentCancel()
+
+	txCtx, txCancel := transferContext(parent)
+	defer txCancel()
+
+	<-parent.Done()
+	if txCtx.Err() != nil {
+		t.Fatalf("transferContext expired with parent: %v", txCtx.Err())
+	}
+	deadline, ok := txCtx.Deadline()
+	if !ok || time.Until(deadline) < time.Hour {
+		t.Fatalf("transferContext deadline = (%v, %v), want >= 1h remaining", deadline, ok)
+	}
+}
+
+func TestUploadChunks_RetryAndResume(t *testing.T) {
+	prevDelay := chunkRetryBaseDelay
+	chunkRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { chunkRetryBaseDelay = prevDelay })
+
+	data := []byte("0123456789abcdefghij")
+
+	t.Run("retries transient 503 and succeeds", func(t *testing.T) {
+		attempts := 0
+		tr := transportFunc(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts <= 2 {
+				return statusResponse(r, http.StatusServiceUnavailable), nil
+			}
+			body, _ := io.ReadAll(r.Body)
+			if string(body) != string(data) {
+				t.Errorf("uploaded %q, want %q", body, data)
+			}
+			return statusResponse(r, http.StatusCreated), nil
+		})
+		if err := uploadChunks(context.Background(), &http.Client{Transport: tr}, uploadURL, bytes.NewReader(data), int64(len(data))); err != nil {
+			t.Fatalf("uploadChunks: %v", err)
+		}
+		if attempts != 3 {
+			t.Errorf("attempts = %d, want 3", attempts)
+		}
+	})
+
+	t.Run("resumes via nextExpectedRanges on 416", func(t *testing.T) {
+		var uploaded string
+		tr := transportFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"nextExpectedRanges":["10-19"]}`)),
+					Header:     http.Header{},
+					Request:    r,
+				}, nil
+			}
+			if r.Header.Get("Content-Range") == "bytes 0-19/20" {
+				return statusResponse(r, http.StatusRequestedRangeNotSatisfiable), nil
+			}
+			body, _ := io.ReadAll(r.Body)
+			uploaded = string(body)
+			if got := r.Header.Get("Content-Range"); got != "bytes 10-19/20" {
+				t.Errorf("Content-Range = %q, want %q", got, "bytes 10-19/20")
+			}
+			return statusResponse(r, http.StatusCreated), nil
+		})
+		if err := uploadChunks(context.Background(), &http.Client{Transport: tr}, uploadURL, bytes.NewReader(data), int64(len(data))); err != nil {
+			t.Fatalf("uploadChunks: %v", err)
+		}
+		if uploaded != "abcdefghij" {
+			t.Errorf("resumed chunk = %q, want %q", uploaded, "abcdefghij")
+		}
+	})
+
+	t.Run("resumes via GET after transport error", func(t *testing.T) {
+		putCalls := 0
+		var resumedRange string
+		tr := transportFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"nextExpectedRanges":["10-"]}`)),
+					Header:     http.Header{},
+					Request:    r,
+				}, nil
+			}
+			putCalls++
+			if putCalls == 1 {
+				return nil, errors.New("connection reset")
+			}
+			resumedRange = r.Header.Get("Content-Range")
+			return statusResponse(r, http.StatusCreated), nil
+		})
+		if err := uploadChunks(context.Background(), &http.Client{Transport: tr}, uploadURL, bytes.NewReader(data), int64(len(data))); err != nil {
+			t.Fatalf("uploadChunks: %v", err)
+		}
+		if resumedRange != "bytes 10-19/20" {
+			t.Errorf("resumed Content-Range = %q, want %q", resumedRange, "bytes 10-19/20")
+		}
+	})
 }
