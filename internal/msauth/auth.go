@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 
 	"github.com/rlrghb/olkcli/internal/config"
 	"github.com/rlrghb/olkcli/internal/secrets"
@@ -124,9 +125,8 @@ func (a *Authenticator) LoginDeviceCode(ctx context.Context, scopes []string, ve
 // fetches the user profile and persists the token and account info. This is
 // the shared tail of every login flow.
 func (a *Authenticator) finishLogin(ctx context.Context, tokenResp *TokenResponse) (*AccountInfo, error) {
-	// Only the refresh token is persisted (StoreToken), and LoadToken rejects
-	// an empty one — a login without it would appear to succeed and then fail
-	// on first use, so reject it up front.
+	// LoadToken rejects an empty refresh token — a login without it would
+	// appear to succeed and then fail on first refresh, so reject it up front.
 	if tokenResp.RefreshToken == "" {
 		return nil, fmt.Errorf("no refresh token returned — ensure the offline_access scope was granted")
 	}
@@ -150,6 +150,9 @@ func (a *Authenticator) finishLogin(ctx context.Context, tokenResp *TokenRespons
 		return nil, err
 	}
 	err = StoreToken(a.Store, email, tokenData)
+	if err == nil {
+		err = InvalidateAccountEpoch(email)
+	}
 	unlock()
 	if err != nil {
 		return nil, fmt.Errorf("storing token: %w", err)
@@ -194,8 +197,8 @@ func (a *Authenticator) GetCredential(ctx context.Context, email string) (azcore
 		return nil, fmt.Errorf("loading token for %s: %w", email, err)
 	}
 
-	// Step 2: If expired (or about to expire within 5 minutes), refresh.
-	if time.Now().Add(5 * time.Minute).After(tokenData.ExpiresAt) {
+	// Step 2: If missing, expired, or about to expire within 5 minutes, refresh.
+	if tokenData.AccessToken == "" || time.Now().Add(5*time.Minute).After(tokenData.ExpiresAt) {
 		tokenResp, err := RefreshAccessToken(ctx, a.ClientID, a.TenantID, tokenData.RefreshToken)
 		if err != nil {
 			return nil, fmt.Errorf("refreshing token for %s: %w", email, err)
@@ -216,6 +219,19 @@ func (a *Authenticator) GetCredential(ctx context.Context, email string) (azcore
 	return NewStaticTokenCredential(tokenData.AccessToken, tokenData.ExpiresAt), nil
 }
 
+// GetCachedCredential returns an azcore.TokenCredential that caches the active
+// access token in memory and delegates to GetCredential only on first use or
+// when the cached token is within 5 minutes of expiry. It eagerly loads (and
+// if necessary refreshes) the initial token so credential errors surface
+// immediately.
+func (a *Authenticator) GetCachedCredential(ctx context.Context, email string) (azcore.TokenCredential, error) {
+	cred := NewCachedTokenCredential(a, email)
+	if _, err := cred.GetToken(ctx, policy.TokenRequestOptions{}); err != nil {
+		return nil, err
+	}
+	return cred, nil
+}
+
 // Logout removes the stored credentials and account file for the given email.
 func (a *Authenticator) Logout(email string) error {
 	// Waits for any refresh in progress, which would otherwise store its token
@@ -225,6 +241,13 @@ func (a *Authenticator) Logout(email string) error {
 		return err
 	}
 	defer unlock()
+
+	// Invalidate any running MCP server's cached credential before deleting the
+	// keyring entry. If this fails, the token stays in the keyring so the user
+	// can fix the cache directory (or stop the MCP server) and retry cleanly.
+	if err := InvalidateAccountEpoch(email); err != nil {
+		return fmt.Errorf("invalidating account epoch for %s (stop any running MCP server or fix the cache directory and retry): %w", email, err)
+	}
 
 	// Delete token from keyring.
 	if err := a.Store.Delete(secrets.TokenKey(email)); err != nil {
@@ -237,6 +260,24 @@ func (a *Authenticator) Logout(email string) error {
 		return fmt.Errorf("removing account file for %s: %w", email, err)
 	}
 
+	return nil
+}
+
+// CleanOrphanedToken removes an orphaned keyring token under the per-account
+// lock and invalidates any running MCP server's cached credential first.
+func (a *Authenticator) CleanOrphanedToken(email string) error {
+	unlock, err := lockAccount(context.Background(), email)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err := InvalidateAccountEpoch(email); err != nil {
+		return fmt.Errorf("invalidating cached credentials for %s (stop any running MCP server or fix the cache directory and retry): %w", email, err)
+	}
+	if err := a.Store.Delete(secrets.TokenKey(email)); err != nil {
+		return fmt.Errorf("removing orphaned token for %s: %w", email, err)
+	}
 	return nil
 }
 

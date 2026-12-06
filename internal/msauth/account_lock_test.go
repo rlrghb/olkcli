@@ -163,3 +163,58 @@ func TestAccountLockIgnoresConfigDir(t *testing.T) {
 		t.Error("a second config directory got its own lock on the same account")
 	}
 }
+
+// An orphan cleanup overlapping a token refresh must wait for the refresh to
+// finish and then remove the refreshed token so it cannot be restored.
+func TestCleanOrphanedTokenDuringRefreshStaysRemoved(t *testing.T) {
+	isolateLocks(t)
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+	const email = "user@example.com"
+	refreshing := make(chan struct{})
+	finish := make(chan struct{})
+	var release sync.Once
+	finished := func() { release.Do(func() { close(finish) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(refreshing)
+		<-finish
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"access_token":"at2","refresh_token":"rt2","expires_in":3600,"token_type":"Bearer"}`)
+	}))
+	defer srv.Close()
+	defer finished()
+	overrideAuthority(t, srv.URL)
+
+	store := newLockedStore()
+	if err := StoreToken(store, email, &TokenData{RefreshToken: "rt1", Email: email}); err != nil {
+		t.Fatal(err)
+	}
+	a := NewAuthenticator(store, testClientID, testTenantID)
+
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := a.GetCredential(context.Background(), email)
+		refreshed <- err
+	}()
+	<-refreshing
+
+	cleaned := make(chan error, 1)
+	go func() { cleaned <- a.CleanOrphanedToken(email) }()
+	select {
+	case err := <-cleaned:
+		t.Fatalf("orphan cleanup finished during refresh: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	finished()
+	if err := <-refreshed; err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if err := <-cleaned; err != nil {
+		t.Fatalf("orphan cleanup: %v", err)
+	}
+	if _, err := store.Get(secrets.TokenKey(email)); err == nil {
+		t.Error("refresh restored a token after orphan cleanup")
+	}
+	if _, err := a.GetCredential(context.Background(), email); err == nil {
+		t.Error("credentials still load after orphan cleanup")
+	}
+}

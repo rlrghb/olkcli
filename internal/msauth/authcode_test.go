@@ -398,8 +398,11 @@ func TestLoginAuthCodeEndToEnd(t *testing.T) {
 	if data.RefreshToken != "rt" {
 		t.Errorf("stored refresh token = %q, want rt", data.RefreshToken)
 	}
-	if data.AccessToken != "" {
-		t.Error("access token must not be persisted")
+	if data.AccessToken != "at" {
+		t.Errorf("stored access token = %q, want at", data.AccessToken)
+	}
+	if !data.ExpiresAt.After(time.Now()) {
+		t.Errorf("stored expires_at = %v, want future timestamp", data.ExpiresAt)
 	}
 }
 

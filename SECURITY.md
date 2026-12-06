@@ -48,8 +48,7 @@ The following are out of scope:
 ## Security Design
 
 - **No telemetry**: olk collects no analytics, usage data, or crash reports
-- **OS keyring**: Refresh tokens are stored in the platform credential manager (macOS Keychain, Linux Secret Service, Windows Credential Manager) — never in plaintext files
-- **Access tokens**: Held in memory only, never persisted to disk
+- **OS keyring**: Refresh tokens and short-lived access tokens (with their expiry) are stored in the platform credential manager (macOS Keychain, Linux Secret Service, Windows Credential Manager) — never in plaintext files
 - **HTTPS only**: All network traffic uses TLS to Microsoft endpoints
 - **PKCE**: Device code flow uses Proof Key for Code Exchange (RFC 7636)
 - **Input validation**: All user inputs are validated before use in API queries
