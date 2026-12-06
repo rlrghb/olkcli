@@ -359,39 +359,115 @@ func TestCollectMessagePagesReturnsTerminalShortMailbox(t *testing.T) {
 	assertMessageIDs(t, got, "one", "two")
 }
 
-func TestCollectMessagePagesRejectsDuplicateMessageID(t *testing.T) {
+func TestCollectMessagePagesDeduplicatesMessageIDs(t *testing.T) {
+	calls := 0
 	got, err := collectMessagePages(context.Background(), 2,
-		func(context.Context, int32) (messagePage, error) {
-			return messagePage{Values: messages("one"), NextLink: "next"}, nil
+		func(_ context.Context, top int32) (messagePage, error) {
+			if top != 2 {
+				t.Fatalf("first page top = %d, want 2", top)
+			}
+			return messagePage{Values: messages("one"), NextLink: "next-1"}, nil
 		},
-		func(context.Context, string, int32) (messagePage, error) {
-			return messagePage{Values: messages("one")}, nil
+		func(_ context.Context, link string, top int32) (messagePage, error) {
+			calls++
+			switch calls {
+			case 1:
+				if link != "next-1" || top != 1 {
+					t.Fatalf("call 1 got (%q, %d), want (%q, 1)", link, top, "next-1")
+				}
+				return messagePage{Values: messages("one"), NextLink: "next-2"}, nil
+			case 2:
+				if link != "next-2" || top != 1 {
+					t.Fatalf("call 2 got (%q, %d), want (%q, 1)", link, top, "next-2")
+				}
+				return messagePage{Values: messages("one", "two")}, nil
+			default:
+				t.Fatalf("unexpected continuation call %d", calls)
+				return messagePage{}, nil
+			}
 		},
 	)
-	if err == nil {
-		t.Fatal("collectMessagePages() error = nil, want duplicate rejection")
+	if err != nil {
+		t.Fatalf("collectMessagePages() error = %v", err)
 	}
-	if got != nil {
-		t.Fatalf("collectMessagePages() messages = %v, want nil on error", got)
+	if calls != 2 {
+		t.Fatalf("continuation calls = %d, want 2", calls)
 	}
+	assertMessageIDs(t, got, "one", "two")
 }
 
-func TestCollectMessagePagesRejectsEmptyPageWithContinuation(t *testing.T) {
+func TestCollectMessagePagesContinuesPastEmptyPageWithContinuation(t *testing.T) {
+	calls := 0
 	got, err := collectMessagePages(context.Background(), 2,
-		func(context.Context, int32) (messagePage, error) {
-			return messagePage{NextLink: "next"}, nil
+		func(_ context.Context, top int32) (messagePage, error) {
+			if top != 2 {
+				t.Fatalf("first page top = %d, want 2", top)
+			}
+			return messagePage{NextLink: "next-1"}, nil
 		},
-		func(context.Context, string, int32) (messagePage, error) {
-			t.Fatal("unexpected continuation request")
-			return messagePage{}, nil
+		func(_ context.Context, link string, top int32) (messagePage, error) {
+			calls++
+			switch calls {
+			case 1:
+				if link != "next-1" || top != 2 {
+					t.Fatalf("call 1 got (%q, %d), want (%q, 2)", link, top, "next-1")
+				}
+				return messagePage{NextLink: "next-2"}, nil
+			case 2:
+				if link != "next-2" || top != 2 {
+					t.Fatalf("call 2 got (%q, %d), want (%q, 2)", link, top, "next-2")
+				}
+				return messagePage{Values: messages("one")}, nil
+			default:
+				t.Fatalf("unexpected continuation call %d", calls)
+				return messagePage{}, nil
+			}
 		},
 	)
-	if err == nil {
-		t.Fatal("collectMessagePages() error = nil, want zero-progress rejection")
+	if err != nil {
+		t.Fatalf("collectMessagePages() error = %v", err)
 	}
-	if got != nil {
-		t.Fatalf("collectMessagePages() messages = %v, want nil on error", got)
+	if calls != 2 {
+		t.Fatalf("continuation calls = %d, want 2", calls)
 	}
+	assertMessageIDs(t, got, "one")
+}
+
+func TestCollectAllMessagePagesHandlesEmptyAndDuplicatePages(t *testing.T) {
+	calls := 0
+	got, err := collectAllMessagePages(context.Background(), 2,
+		func(_ context.Context, top int32) (messagePage, error) {
+			if top != 2 {
+				t.Fatalf("first page top = %d, want 2", top)
+			}
+			return messagePage{Values: messages("one", "two"), NextLink: "next-1"}, nil
+		},
+		func(_ context.Context, link string, top int32) (messagePage, error) {
+			calls++
+			switch calls {
+			case 1:
+				if link != "next-1" || top != 2 {
+					t.Fatalf("call 1 got (%q, %d), want (%q, 2)", link, top, "next-1")
+				}
+				return messagePage{NextLink: "next-2"}, nil
+			case 2:
+				if link != "next-2" || top != 2 {
+					t.Fatalf("call 2 got (%q, %d), want (%q, 2)", link, top, "next-2")
+				}
+				return messagePage{Values: messages("two", "three")}, nil
+			default:
+				t.Fatalf("unexpected continuation call %d", calls)
+				return messagePage{}, nil
+			}
+		},
+	)
+	if err != nil {
+		t.Fatalf("collectAllMessagePages() error = %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("continuation calls = %d, want 2", calls)
+	}
+	assertMessageIDs(t, got, "one", "two", "three")
 }
 
 func TestCollectMessagePagesRejectsRepeatedContinuationLink(t *testing.T) {
