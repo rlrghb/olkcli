@@ -150,6 +150,9 @@ func (a *Authenticator) finishLogin(ctx context.Context, tokenResp *TokenRespons
 		return nil, err
 	}
 	err = StoreToken(a.Store, email, tokenData)
+	if err == nil {
+		err = InvalidateAccountEpoch(email)
+	}
 	unlock()
 	if err != nil {
 		return nil, fmt.Errorf("storing token: %w", err)
@@ -194,6 +197,7 @@ func (a *Authenticator) GetCredential(ctx context.Context, email string) (azcore
 		return nil, fmt.Errorf("loading token for %s: %w", email, err)
 	}
 
+	// Step 2: If missing, expired, or about to expire within 5 minutes, refresh.
 	if tokenData.AccessToken == "" || time.Now().Add(5*time.Minute).After(tokenData.ExpiresAt) {
 		tokenResp, err := RefreshAccessToken(ctx, a.ClientID, a.TenantID, tokenData.RefreshToken)
 		if err != nil {
@@ -247,6 +251,10 @@ func (a *Authenticator) Logout(email string) error {
 	acctFile := accountFilePath(email)
 	if err := os.Remove(acctFile); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("removing account file for %s: %w", email, err)
+	}
+
+	if err := InvalidateAccountEpoch(email); err != nil {
+		return fmt.Errorf("invalidating account epoch for %s: %w", email, err)
 	}
 
 	return nil
