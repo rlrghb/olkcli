@@ -353,3 +353,49 @@ func TestCachedTokenCredentialInvalidatedOnPartialLogout(t *testing.T) {
 		t.Fatal("expected GetToken to fail after partial Logout deleted the token, even though account file removal failed")
 	}
 }
+
+func TestCachedTokenCredentialFailsClosedOnEpochReadError(t *testing.T) {
+	isolateLocks(t)
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+
+	store := newLockedStore()
+	const email = "user@example.com"
+	if err := StoreToken(store, email, &TokenData{
+		AccessToken:  "at-initial",
+		RefreshToken: "rt0",
+		ExpiresAt:    time.Now().Add(45 * time.Minute),
+		Email:        email,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	auth := NewAuthenticator(store, testClientID, testTenantID)
+	cred, err := auth.GetCachedCredential(context.Background(), email)
+	if err != nil {
+		t.Fatalf("GetCachedCredential: %v", err)
+	}
+	tok, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{})
+	if err != nil || tok.Token != "at-initial" {
+		t.Fatalf("initial GetToken = (%q, %v), want (at-initial, nil)", tok.Token, err)
+	}
+
+	// Turn the epoch path into a directory so os.ReadFile fails with EISDIR
+	// instead of os.IsNotExist.
+	epochPath := accountEpochPath(email)
+	if err := os.MkdirAll(epochPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{}); err == nil {
+		t.Fatal("expected GetToken to fail closed when reading account epoch fails")
+	}
+
+	// Removing the unreadable directory allows recovery on the next call.
+	if err := os.Remove(epochPath); err != nil {
+		t.Fatal(err)
+	}
+	tok2, err := cred.GetToken(context.Background(), policy.TokenRequestOptions{})
+	if err != nil || tok2.Token != "at-initial" {
+		t.Fatalf("GetToken after recovery = (%q, %v), want (at-initial, nil)", tok2.Token, err)
+	}
+}
