@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,14 +85,13 @@ type clientKey struct {
 // single server instance so each call does not reopen the keyring, reload
 // unchanged config from disk, or rebuild the Graph client and its HTTP transport.
 type mcpCache struct {
-	mu         sync.Mutex
-	store      secrets.Store
-	cfg        *config.Config
-	cfgExists  bool
-	cfgModTime time.Time
-	cfgSize    int64
-	client     *graphapi.Client
-	clientKey  clientKey
+	mu        sync.Mutex
+	store     secrets.Store
+	cfg       *config.Config
+	cfgExists bool
+	cfgHash   [32]byte
+	client    *graphapi.Client
+	clientKey clientKey
 }
 
 func (c *mcpCache) getClient(key clientKey) *graphapi.Client {
@@ -184,15 +184,25 @@ func (r *RunContext) Config() (*config.Config, error) {
 		r.cache.mu.Lock()
 		defer r.cache.mu.Unlock()
 
-		info, statErr := os.Lstat(config.ConfigFilePath())
-		if r.cache.cfg != nil {
-			switch {
-			case statErr == nil && r.cache.cfgExists && info.ModTime().Equal(r.cache.cfgModTime) && info.Size() == r.cache.cfgSize:
-				r.cfg = r.cache.cfg
-				return r.cfg, nil
-			case os.IsNotExist(statErr) && !r.cache.cfgExists:
-				r.cfg = r.cache.cfg
-				return r.cfg, nil
+		path := config.ConfigFilePath()
+		info, statErr := os.Lstat(path)
+		if os.IsNotExist(statErr) && r.cache.cfg != nil && !r.cache.cfgExists {
+			r.cfg = r.cache.cfg
+			return r.cfg, nil
+		}
+
+		var (
+			sum    [32]byte
+			hasSum bool
+		)
+		if statErr == nil && info.Mode()&os.ModeSymlink == 0 {
+			if data, readErr := os.ReadFile(path); readErr == nil {
+				sum = sha256.Sum256(data)
+				hasSum = true
+				if r.cache.cfg != nil && r.cache.cfgExists && sum == r.cache.cfgHash {
+					r.cfg = r.cache.cfg
+					return r.cfg, nil
+				}
 			}
 		}
 
@@ -202,14 +212,12 @@ func (r *RunContext) Config() (*config.Config, error) {
 		}
 		r.cfg = cfg
 		r.cache.cfg = cfg
-		if statErr == nil {
+		if hasSum {
 			r.cache.cfgExists = true
-			r.cache.cfgModTime = info.ModTime()
-			r.cache.cfgSize = info.Size()
+			r.cache.cfgHash = sum
 		} else {
 			r.cache.cfgExists = false
-			r.cache.cfgModTime = time.Time{}
-			r.cache.cfgSize = 0
+			r.cache.cfgHash = [32]byte{}
 		}
 		return cfg, nil
 	}
