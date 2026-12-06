@@ -1,7 +1,9 @@
 package graphapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"strconv"
@@ -275,4 +277,68 @@ func TestGetMessageMIMEReturnsRawMessage(t *testing.T) {
 	if got != "/v1.0/users/shared@example.com/messages/AAA/$value" {
 		t.Errorf("path = %q, want the delegated mailbox's $value", got)
 	}
+}
+
+func TestGetAttachmentsSelectsMetadataWithoutContentBytes(t *testing.T) {
+	var gotSelect string
+	client := testGraphClient(t, func(req *http.Request) *http.Response {
+		gotSelect = req.URL.Query().Get("$select")
+		return graphJSONResponse(req, `{"value":[]}`)
+	})
+
+	if _, err := client.GetAttachments(context.Background(), "", "AAA"); err != nil {
+		t.Fatalf("GetAttachments: %v", err)
+	}
+	if gotSelect == "" {
+		t.Fatal("GetAttachments sent no $select query parameter")
+	}
+	if strings.Contains(gotSelect, "contentBytes") {
+		t.Errorf("$select = %q, must not request contentBytes", gotSelect)
+	}
+	for _, field := range []string{"id", "name", "contentType", "size", "isInline", "microsoft.graph.fileAttachment/contentId"} {
+		if !strings.Contains(gotSelect, field) {
+			t.Errorf("$select = %q, missing %q", gotSelect, field)
+		}
+	}
+}
+
+func TestDownloadAttachmentEnforcesSizeLimitOnFileAttachments(t *testing.T) {
+	t.Run("reported size", func(t *testing.T) {
+		var selects []string
+		client := testGraphClient(t, func(req *http.Request) *http.Response {
+			selects = append(selects, req.URL.Query().Get("$select"))
+			return graphJSONResponse(req, `{"@odata.type":"#microsoft.graph.fileAttachment","id":"att-6","name":"huge.bin","contentType":"application/octet-stream","size":`+strconv.Itoa(maxAttachmentBytes+1)+`}`)
+		})
+
+		_, err := client.DownloadAttachment(context.Background(), "", "AAA", "att-6")
+		if err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("error = %v, want size limit error", err)
+		}
+		if len(selects) != 1 {
+			t.Fatalf("Graph requests = %d (%v), want only the metadata request", len(selects), selects)
+		}
+		if strings.Contains(selects[0], "contentBytes") {
+			t.Errorf("metadata $select = %q, must not request contentBytes", selects[0])
+		}
+	})
+	t.Run("returned bytes", func(t *testing.T) {
+		var selects []string
+		oversized := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), maxAttachmentBytes+1))
+		client := testGraphClient(t, func(req *http.Request) *http.Response {
+			sel := req.URL.Query().Get("$select")
+			selects = append(selects, sel)
+			if strings.Contains(sel, "contentBytes") {
+				return graphJSONResponse(req, `{"@odata.type":"#microsoft.graph.fileAttachment","id":"att-6","contentBytes":"`+oversized+`"}`)
+			}
+			return graphJSONResponse(req, `{"@odata.type":"#microsoft.graph.fileAttachment","id":"att-6","name":"huge.bin","size":10}`)
+		})
+
+		_, err := client.DownloadAttachment(context.Background(), "", "AAA", "att-6")
+		if err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("error = %v, want size limit error", err)
+		}
+		if len(selects) != 2 {
+			t.Fatalf("Graph requests = %d (%v), want metadata then content", len(selects), selects)
+		}
+	})
 }

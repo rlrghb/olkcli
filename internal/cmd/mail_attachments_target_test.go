@@ -30,6 +30,7 @@ func TestMailAttachmentsCommandPreservesDelegatedTarget(t *testing.T) {
 			wantPaths: []string{
 				"/v1.0/users/shared@example.com/messages/message-id/attachments",
 				"/v1.0/users/shared@example.com/messages/message-id/attachments/attachment-id",
+				"/v1.0/users/shared@example.com/messages/message-id/attachments/attachment-id",
 			},
 			wantFile: true,
 		},
@@ -38,8 +39,11 @@ func TestMailAttachmentsCommandPreservesDelegatedTarget(t *testing.T) {
 			args: func(out string) []string {
 				return []string{"message-id", "--mailbox", "shared@example.com", "--attachment-id", "attachment-id", "--out", out}
 			},
-			wantPaths: []string{"/v1.0/users/shared@example.com/messages/message-id/attachments/attachment-id"},
-			wantFile:  true,
+			wantPaths: []string{
+				"/v1.0/users/shared@example.com/messages/message-id/attachments/attachment-id",
+				"/v1.0/users/shared@example.com/messages/message-id/attachments/attachment-id",
+			},
+			wantFile: true,
 		},
 	}
 

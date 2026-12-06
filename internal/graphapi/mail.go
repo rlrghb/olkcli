@@ -919,15 +919,27 @@ type AttachmentInput struct {
 	Content     []byte
 }
 
+// attachmentMetadataSelect fetches attachment metadata without contentBytes so
+// listing attachments and pre-flight size checks avoid pulling file bodies.
+var attachmentMetadataSelect = []string{
+	"id",
+	"name",
+	"contentType",
+	"size",
+	"isInline",
+	"microsoft.graph.fileAttachment/contentId",
+}
+
 // DownloadAttachment fetches one attachment from the target mailbox, or from
 // the signed-in user's mailbox when target is empty.
 //
-// A file attachment carries its bytes inline. An item attachment (an Outlook
+// Metadata is fetched first without contentBytes so oversized attachments of
+// any type are rejected before their bytes are downloaded. A file attachment
+// then fetches contentBytes in a second request; an item attachment (an Outlook
 // message, event or contact attached whole, as Outlook does when mail is
-// forwarded as an attachment) has no bytes of its own, so its raw MIME is
-// fetched from $value in a second request and the returned name gains the
-// matching extension. A reference attachment is only a link to a cloud file
-// and has nothing to download.
+// forwarded as an attachment) fetches its raw MIME from $value and the returned
+// name gains the matching extension. A reference attachment is only a link to
+// a cloud file and has nothing to download.
 func (c *Client) DownloadAttachment(ctx context.Context, target, messageID, attachmentID string) (*Attachment, error) {
 	if err := validateID(messageID, "message ID"); err != nil {
 		return nil, err
@@ -936,9 +948,17 @@ func (c *Client) DownloadAttachment(ctx context.Context, target, messageID, atta
 		return nil, err
 	}
 	builder := c.targetUser(target).Messages().ByMessageId(messageID).Attachments().ByAttachmentId(attachmentID)
-	resp, err := builder.Get(ctx, nil)
+	metaCfg := &users.ItemMessagesItemAttachmentsAttachmentItemRequestBuilderGetRequestConfiguration{
+		QueryParameters: &users.ItemMessagesItemAttachmentsAttachmentItemRequestBuilderGetQueryParameters{
+			Select: attachmentMetadataSelect,
+		},
+	}
+	resp, err := builder.Get(ctx, metaCfg)
 	if err != nil {
 		return nil, sharedMailboxReadError("downloading attachment", target, err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("downloading attachment: graph returned no attachment")
 	}
 
 	att := &Attachment{
@@ -956,16 +976,31 @@ func (c *Client) DownloadAttachment(ctx context.Context, target, messageID, atta
 
 	// ReferenceAttachmentable adds no methods to the attachment base interface,
 	// so every attachment satisfies it; only the concrete type tells them apart.
-	switch typed := resp.(type) {
-	case models.FileAttachmentable:
-		att.Content = typed.GetContentBytes()
-	case *models.ReferenceAttachment:
+	if _, isRef := resp.(*models.ReferenceAttachment); isRef {
 		return nil, fmt.Errorf("attachment %q is a link to a cloud file, not attached content; "+
 			"open the link from the message to reach the file", att.Name)
-	default:
-		if int64(att.Size) > maxAttachmentBytes {
-			return nil, fmt.Errorf("attachment %q is %d bytes, exceeds %d byte limit", att.Name, att.Size, maxAttachmentBytes)
+	}
+	if int64(att.Size) > maxAttachmentBytes {
+		return nil, fmt.Errorf("attachment %q is %d bytes, exceeds %d byte limit", att.Name, att.Size, maxAttachmentBytes)
+	}
+
+	switch resp.(type) {
+	case models.FileAttachmentable:
+		contentCfg := &users.ItemMessagesItemAttachmentsAttachmentItemRequestBuilderGetRequestConfiguration{
+			QueryParameters: &users.ItemMessagesItemAttachmentsAttachmentItemRequestBuilderGetQueryParameters{
+				Select: []string{"microsoft.graph.fileAttachment/contentBytes"},
+			},
 		}
+		fullResp, err := builder.Get(ctx, contentCfg)
+		if err != nil {
+			return nil, sharedMailboxReadError("downloading attachment", target, err)
+		}
+		fileAtt, ok := fullResp.(models.FileAttachmentable)
+		if !ok {
+			return nil, fmt.Errorf("attachment %q: unexpected response type", att.Name)
+		}
+		att.Content = fileAtt.GetContentBytes()
+	default:
 		content, err := c.rawAttachmentContent(ctx, builder.PathParameters)
 		if err != nil {
 			return nil, sharedMailboxReadError("downloading item attachment", target, err)
@@ -987,9 +1022,17 @@ func (c *Client) GetAttachments(ctx context.Context, target, messageID string) (
 	if err := validateID(messageID, "message ID"); err != nil {
 		return nil, err
 	}
-	resp, err := c.targetUser(target).Messages().ByMessageId(messageID).Attachments().Get(ctx, nil)
+	cfg := &users.ItemMessagesItemAttachmentsRequestBuilderGetRequestConfiguration{
+		QueryParameters: &users.ItemMessagesItemAttachmentsRequestBuilderGetQueryParameters{
+			Select: attachmentMetadataSelect,
+		},
+	}
+	resp, err := c.targetUser(target).Messages().ByMessageId(messageID).Attachments().Get(ctx, cfg)
 	if err != nil {
 		return nil, sharedMailboxReadError("getting attachments", target, err)
+	}
+	if resp == nil {
+		return []Attachment{}, nil
 	}
 
 	attachments := make([]Attachment, 0, len(resp.GetValue()))
