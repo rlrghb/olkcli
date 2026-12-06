@@ -167,7 +167,7 @@ func TestUploadChunks_RetryAndResume(t *testing.T) {
 				return statusResponse(r, http.StatusServiceUnavailable), nil
 			}
 			body, _ := io.ReadAll(r.Body)
-			if string(body) != string(data) {
+			if !bytes.Equal(body, data) {
 				t.Errorf("uploaded %q, want %q", body, data)
 			}
 			return statusResponse(r, http.StatusCreated), nil
