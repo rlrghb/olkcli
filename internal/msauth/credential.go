@@ -2,6 +2,7 @@ package msauth
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -74,7 +75,12 @@ func (c *CachedTokenCredential) GetToken(ctx context.Context, opts policy.TokenR
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	currentEpoch := readAccountEpoch(c.email)
+	currentEpoch, err := readAccountEpoch(c.email)
+	if err != nil {
+		c.token = azcore.AccessToken{}
+		c.epoch = ""
+		return azcore.AccessToken{}, fmt.Errorf("reading account epoch for %s: %w", c.email, err)
+	}
 	if c.token.Token != "" && currentEpoch == c.epoch && time.Now().Add(tokenRefreshMargin).Before(c.token.ExpiresOn) {
 		return c.token, nil
 	}
