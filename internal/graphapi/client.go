@@ -105,7 +105,7 @@ func newClient(cred azcore.TokenCredential, verbose bool) (*Client, error) {
 	}
 
 	opts := msgraphsdk.GetDefaultClientOptions()
-	middlewares := append(graphcore.GetDefaultMiddlewaresWithOptions(&opts), &loggingMiddleware{out: os.Stderr})
+	middlewares := append(graphcore.GetDefaultMiddlewaresWithOptions(&opts), &loggingMiddleware{})
 	httpClient := graphcore.GetDefaultClient(&opts, middlewares...)
 
 	adapter, err := msgraphsdk.NewGraphRequestAdapterWithParseNodeFactoryAndSerializationWriterFactoryAndHttpClient(auth, nil, nil, httpClient)
