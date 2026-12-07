@@ -445,6 +445,7 @@ func Execute() int {
 	if path := selectedCommandPath(ctx); !commandAllowed(&cli.RootFlags, path) {
 		writeCommandError(
 			cli.JSON,
+			cli.WrapUntrusted,
 			fmt.Errorf(
 				"command %q is not allowed by --enable-commands/--disable-commands",
 				strings.Join(path, " "),
@@ -457,7 +458,7 @@ func Execute() int {
 
 	err := ctx.Run(runCtx)
 	if err != nil {
-		writeCommandError(cli.JSON, err, os.Stdout, os.Stderr)
+		writeCommandError(cli.JSON, cli.WrapUntrusted, err, os.Stdout, os.Stderr)
 		return 1
 	}
 	return 0
@@ -474,6 +475,7 @@ func (e *reportedInOutputError) Unwrap() error { return e.err }
 
 func writeCommandError(
 	jsonMode bool,
+	wrapUntrusted bool,
 	err error,
 	stdout io.Writer,
 	stderr io.Writer,
@@ -484,14 +486,23 @@ func writeCommandError(
 			return
 		}
 		code, status := graphapi.ErrorMetadata(err)
+		msg := outfmt.SanitizeMultiline(err.Error())
+		var notice string
+		if wrapUntrusted {
+			notice, msg = outfmt.WrapUntrustedText(msg)
+		}
 		value := struct {
-			Error struct {
-				Code   string `json:"code"`
-				Status int    `json:"status"`
+			UntrustedNotice string `json:"untrustedNotice,omitempty"`
+			Error           struct {
+				Code    string `json:"code"`
+				Status  int    `json:"status"`
+				Message string `json:"message"`
 			} `json:"error"`
 		}{}
+		value.UntrustedNotice = notice
 		value.Error.Code = code
 		value.Error.Status = status
+		value.Error.Message = msg
 		if encodeErr := json.NewEncoder(stdout).Encode(value); encodeErr != nil {
 			fmt.Fprintln(stderr, "Error: JSON error output failed")
 		}
