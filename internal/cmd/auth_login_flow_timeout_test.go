@@ -51,3 +51,29 @@ func TestLoginBrowserTimeoutKeepsRecoveryAdvice(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginBrowserInterruptedBySignalContext(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("empty PATH does not disable the Windows system browser launcher")
+	}
+	t.Setenv("PATH", t.TempDir())
+	auth := msauth.NewAuthenticator(nil, "00000000-0000-0000-0000-000000000001", "common")
+
+	sigCtx, sigCancel := context.WithCancel(context.Background())
+	apiCtx, apiCancel := context.WithTimeout(sigCtx, 10*time.Millisecond)
+	defer apiCancel()
+
+	rc := &RunContext{Ctx: apiCtx, transferCtx: sigCtx}
+	loginCtx, cancel := rc.LongContext(loginTimeout)
+	defer cancel()
+
+	time.AfterFunc(50*time.Millisecond, sigCancel)
+
+	_, err := auth.LoginAuthCode(loginCtx, []string{"User.Read"}, false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("browser flow error = %v, want context.Canceled", err)
+	}
+	if got := explainLoginTimeout(loginCtx, err, true); !errors.Is(got, context.Canceled) {
+		t.Fatalf("explainLoginTimeout = %v, want context.Canceled", got)
+	}
+}
