@@ -425,7 +425,7 @@ func Execute() int {
 	defer cancel()
 
 	var transferCtx context.Context
-	if !flagSet(ctx, "timeout") {
+	if !timeoutExplicit(os.Args[1:], os.Getenv) {
 		transferCtx = baseCtx
 	}
 	runCtx := &RunContext{
@@ -498,10 +498,16 @@ func writeCommandError(
 	)
 }
 
-func flagSet(kctx *kong.Context, name string) bool {
-	for _, f := range kctx.Flags() {
-		if f.Name == name {
-			return f.Set
+func timeoutExplicit(args []string, getenv func(string) string) bool {
+	if getenv != nil && getenv("OLK_TIMEOUT") != "" {
+		return true
+	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--timeout" || strings.HasPrefix(arg, "--timeout=") {
+			return true
 		}
 	}
 	return false
