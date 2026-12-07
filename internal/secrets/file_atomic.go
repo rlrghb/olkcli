@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -68,13 +69,14 @@ func openKeyring(cfg *keyring.Config) (keyring.Keyring, error) {
 // encrypted item in a temporary directory inside FileDir, fsyncs it, and
 // atomically renames it over the target file.
 type atomicFileKeyring struct {
-	mu           sync.Mutex
-	dir          string
-	passwordFunc keyring.PromptFunc
-	passwordSet  bool
-	password     string
-	readRing     keyring.Keyring
-	beforeCommit func(dst string) error
+	mu              sync.Mutex
+	dir             string
+	passwordFunc    keyring.PromptFunc
+	passwordSet     bool
+	password        string
+	readRing        keyring.Keyring
+	beforeStageLock func(tmpDir string) error
+	beforeCommit    func(dst string) error
 }
 
 func newAtomicFileKeyring(cfg *keyring.Config) (*atomicFileKeyring, error) {
@@ -137,13 +139,27 @@ func (k *atomicFileKeyring) Set(item keyring.Item) error { //nolint:gocritic // 
 	if err := os.MkdirAll(k.dir, 0o700); err != nil {
 		return fmt.Errorf("creating keyring directory: %w", err)
 	}
-	k.cleanupAbandonedStaging()
+
+	coordLock, err := lockStagingCoordinator(k.dir)
+	if err != nil {
+		return fmt.Errorf("coordinating staging directory: %w", err)
+	}
+	k.cleanupAbandonedStagingLocked()
 
 	tmpDir, err := os.MkdirTemp(k.dir, tmpDirPrefix)
 	if err != nil {
+		_ = coordLock.Close()
 		return fmt.Errorf("creating staging directory: %w", err)
 	}
+	if k.beforeStageLock != nil {
+		if err := k.beforeStageLock(tmpDir); err != nil {
+			_ = coordLock.Close()
+			_ = os.RemoveAll(tmpDir)
+			return err
+		}
+	}
 	lockFile, err := lockStagingDir(tmpDir)
+	_ = coordLock.Close()
 	if err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return fmt.Errorf("locking staging directory: %w", err)
@@ -230,6 +246,31 @@ func (k *atomicFileKeyring) Keys() ([]string, error) {
 	return filtered, nil
 }
 
+func stagingCoordinatorLockPath(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	dir = filepath.Clean(dir)
+	sum := sha256.Sum256([]byte(dir))
+	name := fmt.Sprintf("olk-keyring-%d-%x.lock", os.Getuid(), sum[:8])
+	return filepath.Join(os.TempDir(), name)
+}
+
+func lockStagingCoordinator(dir string) (*os.File, error) {
+	f, err := os.OpenFile(stagingCoordinatorLockPath(dir), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := flockExclusiveBlocking(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func lockStagingDir(tmpDir string) (*os.File, error) {
 	lockPath := filepath.Join(tmpDir, stagingLockName)
 	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
@@ -244,6 +285,20 @@ func lockStagingDir(tmpDir string) (*os.File, error) {
 }
 
 func (k *atomicFileKeyring) cleanupAbandonedStaging() {
+	if _, err := os.Stat(k.dir); err != nil {
+		return
+	}
+	coordLock, err := lockStagingCoordinator(k.dir)
+	if err != nil {
+		return
+	}
+	defer func() {
+		_ = coordLock.Close()
+	}()
+	k.cleanupAbandonedStagingLocked()
+}
+
+func (k *atomicFileKeyring) cleanupAbandonedStagingLocked() {
 	entries, err := os.ReadDir(k.dir)
 	if err != nil {
 		return
