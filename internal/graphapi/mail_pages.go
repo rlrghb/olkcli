@@ -17,8 +17,8 @@ type messagePage struct {
 }
 
 // collectMessagePages gathers at most limit messages from successive Graph
-// pages. It requests no more than the remaining result count on each call and
-// rejects server responses that could loop or duplicate user-visible results.
+// pages. It requests no more than the remaining result count on each call,
+// deduplicates repeated message IDs, and rejects repeated continuation URLs.
 func collectMessagePages(
 	ctx context.Context,
 	limit int32,
@@ -68,9 +68,6 @@ func collectMessagePagesMode(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if len(page.Values) == 0 && page.NextLink != "" {
-			return nil, fmt.Errorf("message continuation made no progress")
-		}
 
 		for _, message := range page.Values {
 			if bounded && int32(len(result)) == limit {
@@ -81,7 +78,7 @@ func collectMessagePagesMode(
 			}
 			id := *message.GetId()
 			if _, exists := seenIDs[id]; exists {
-				return nil, fmt.Errorf("message page contains duplicate message ID %q", id)
+				continue
 			}
 			seenIDs[id] = struct{}{}
 			result = append(result, message)
