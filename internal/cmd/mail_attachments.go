@@ -234,6 +234,9 @@ func (c *MailAttachmentsCmd) Run(ctx *RunContext) error {
 	}
 
 	if len(attachments) == 0 {
+		if ctx.Flags.JSON || (c.Save && ctx.Flags.WrapUntrusted) {
+			return ctx.Printer().PrintJSON([]graphapi.Attachment{}, 0, "")
+		}
 		fmt.Println("No attachments.")
 		return nil
 	}
