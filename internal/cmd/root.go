@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	_ "time/tzdata"
 
@@ -114,10 +116,18 @@ func (c *mcpCache) setClient(key clientKey, client *graphapi.Client) *graphapi.C
 	return client
 }
 
+// transferTimeout bounds large OneDrive file transfers (up to 2 GB) when the
+// command is using only the default request timeout.
+const transferTimeout = 2 * time.Hour
+
 type RunContext struct {
 	Ctx    context.Context
 	Flags  *RootFlags
-	client *graphapi.Client
+	// transferCtx, when non-nil, carries cancellation/signals without the
+	// default 60s API request deadline so large file transfers are not aborted
+	// by the default timeout. Nil when --timeout was explicitly requested.
+	transferCtx context.Context
+	client      *graphapi.Client
 	store  secrets.Store
 	cfg    *config.Config
 	cache  *mcpCache  // non-nil for MCP tool calls; caches store, cfg, client across calls
@@ -125,6 +135,22 @@ type RunContext struct {
 	// stdinIsProtocol marks an MCP tool call, whose stdin is the client's
 	// connection rather than input for the command.
 	stdinIsProtocol bool
+}
+
+// TransferContext returns a context for a long-running file transfer. When the
+// command is using only the default request timeout, the transfer detaches from
+// that short API deadline while retaining parent cancellation and signals,
+// bounded by transferTimeout. When --timeout was explicitly set, both the
+// explicit deadline and cancellation are preserved.
+func (r *RunContext) TransferContext() (context.Context, context.CancelFunc) {
+	base := r.Ctx
+	if r.transferCtx != nil {
+		base = r.transferCtx
+	}
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithTimeout(base, transferTimeout)
 }
 
 // bodyOrStdin returns body, or when it is empty a body piped on stdin. An MCP
@@ -383,7 +409,9 @@ func Execute() int {
 		},
 	)
 
-	ctx_bg := context.Background()
+	baseCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	timeout := cli.Timeout
 	if timeout <= 0 {
 		timeout = 60
@@ -393,11 +421,17 @@ func Execute() int {
 		timeout = 600
 	}
 	var cancel context.CancelFunc
-	ctx_bg, cancel = context.WithTimeout(ctx_bg, time.Duration(timeout)*time.Second)
+	ctx_bg, cancel := context.WithTimeout(baseCtx, time.Duration(timeout)*time.Second)
 	defer cancel()
+
+	var transferCtx context.Context
+	if !flagSet(ctx, "timeout") {
+		transferCtx = baseCtx
+	}
 	runCtx := &RunContext{
-		Ctx:   ctx_bg,
-		Flags: &cli.RootFlags,
+		Ctx:         ctx_bg,
+		Flags:       &cli.RootFlags,
+		transferCtx: transferCtx,
 	}
 
 	// Command allow/deny lists gate dispatch. Applies to the bare CLI; the MCP
@@ -462,4 +496,13 @@ func writeCommandError(
 		"Error: %s\n",
 		outfmt.SanitizeMultiline(err.Error()),
 	)
+}
+
+func flagSet(kctx *kong.Context, name string) bool {
+	for _, f := range kctx.Flags() {
+		if f.Name == name {
+			return f.Set
+		}
+	}
+	return false
 }
