@@ -101,7 +101,7 @@ func (c *DriveUploadCmd) Run(ctx *RunContext) error {
 	defer f.Close()
 
 	totalSize := info.Size()
-	txCtx, txCancel := transferContext(ctx.Ctx)
+	txCtx, txCancel := ctx.TransferContext()
 	defer txCancel()
 	// re-validates redirects + denies internal IPs at dial time
 	if err := uploadChunks(txCtx, hardenedDownloadClient(), uploadURL, f, totalSize); err != nil {
