@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -42,7 +44,7 @@ func TestEmptyResultsJSONOutput(t *testing.T) {
 		{
 			name: "mail attachments save",
 			path: []string{"mail", "attachments"},
-			args: []string{"message-id", "--save", "--out", t.TempDir(), "--json"},
+			args: []string{"message-id", "--save", "--out", filepath.Join(t.TempDir(), "unused"), "--json"},
 		},
 		{
 			name: "calendar attachments list",
@@ -70,6 +72,23 @@ func TestEmptyResultsJSONOutput(t *testing.T) {
 			assertEmptyJSONEnvelope(t, output)
 		})
 	}
+
+	t.Run("mail attachments save does not create out dir when empty", func(t *testing.T) {
+		outDir := filepath.Join(t.TempDir(), "should-not-exist")
+		output, _, err := runMailCommand(
+			t,
+			[]string{"mail", "attachments"},
+			[]string{"message-id", "--save", "--out", outDir, "--json"},
+			emptyValueResponder,
+		)
+		if err != nil {
+			t.Fatalf("command failed: %v", err)
+		}
+		assertEmptyJSONEnvelope(t, output)
+		if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+			t.Fatalf("expected %q not to be created, stat err = %v", outDir, statErr)
+		}
+	})
 }
 
 func TestAuthListAndStatusEmptyJSONOutput(t *testing.T) {
