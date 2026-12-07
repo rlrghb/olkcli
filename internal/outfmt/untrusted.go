@@ -41,6 +41,17 @@ func newUntrustedID() string {
 	return hex.EncodeToString(b)
 }
 
+// WrapUntrustedText wraps s in per-response untrusted-content markers and
+// returns both the security notice and the wrapped string. Empty strings are
+// returned with an empty notice so absent fields stay clean.
+func WrapUntrustedText(s string) (notice, wrapped string) {
+	if s == "" {
+		return "", ""
+	}
+	id := newUntrustedID()
+	return untrustedNotice(id), wrapMarker(s, id)
+}
+
 // wrapMarker wraps a non-empty string in id-scoped markers. Empty strings are
 // left untouched so absent fields stay clean.
 func wrapMarker(s, id string) string {
