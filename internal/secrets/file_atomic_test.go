@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/99designs/keyring"
 )
@@ -302,5 +304,231 @@ func TestAtomicFileKeyringConcurrentReadsNeverSeePartialWrite(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		t.Fatal(err)
+	}
+}
+
+func TestAtomicFileKeyringCrashHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		return
+	}
+
+	dir := os.Getenv("OLK_TEST_KEYRING_DIR")
+	key := os.Getenv("OLK_TEST_KEY")
+	data := os.Getenv("OLK_TEST_DATA")
+
+	ring, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring: %v", err)
+	}
+	ring.beforeCommit = func(string) error {
+		os.Exit(1)
+		return nil
+	}
+	_ = ring.Set(keyring.Item{Key: key, Data: []byte(data)})
+}
+
+func runCrashBeforeCommit(t *testing.T, dir, key, data string) {
+	t.Helper()
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAtomicFileKeyringCrashHelper$")
+	cmd.Env = append(os.Environ(),
+		"GO_WANT_HELPER_PROCESS=1",
+		"OLK_TEST_KEYRING_DIR="+dir,
+		"OLK_TEST_KEY="+key,
+		"OLK_TEST_DATA="+data,
+	)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("crash helper exited with code 0, want non-zero")
+	}
+}
+
+func countStagingDirs(t *testing.T, dir string) int {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir(%q): %v", dir, err)
+	}
+	count := 0
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), tmpDirPrefix) {
+			count++
+		}
+	}
+	return count
+}
+
+func TestAtomicFileKeyringCleansAbandonedStagingOnRemove(t *testing.T) {
+	t.Run("committed item with interrupted update", func(t *testing.T) {
+		dir := t.TempDir()
+		key := TokenKey("someone@example.com")
+
+		ring, err := newAtomicFileKeyring(&keyring.Config{
+			FileDir:          dir,
+			FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+		})
+		if err != nil {
+			t.Fatalf("newAtomicFileKeyring: %v", err)
+		}
+		if err := ring.Set(keyring.Item{Key: key, Data: []byte("valid-token")}); err != nil {
+			t.Fatalf("initial Set: %v", err)
+		}
+
+		runCrashBeforeCommit(t, dir, key, "replacement-token")
+
+		if got := countStagingDirs(t, dir); got != 1 {
+			t.Fatalf("staging dirs after crash = %d, want 1", got)
+		}
+
+		if err := ring.Remove(key); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("ReadDir after Remove: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("dir entries after Remove = %d, want 0", len(entries))
+		}
+		if _, err := ring.Get(key); !errors.Is(err, keyring.ErrKeyNotFound) {
+			t.Fatalf("Get after Remove = %v, want ErrKeyNotFound", err)
+		}
+	})
+
+	t.Run("new item with interrupted write", func(t *testing.T) {
+		dir := t.TempDir()
+		key := TokenKey("newuser@example.com")
+
+		runCrashBeforeCommit(t, dir, key, "first-token")
+
+		if got := countStagingDirs(t, dir); got != 1 {
+			t.Fatalf("staging dirs after crash = %d, want 1", got)
+		}
+
+		ring, err := openKeyring(&keyring.Config{
+			AllowedBackends:  []keyring.BackendType{keyring.FileBackend},
+			FileDir:          dir,
+			FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+		})
+		if err != nil {
+			t.Fatalf("openKeyring: %v", err)
+		}
+
+		// Opening the keyring should already clean up the abandoned staging dir.
+		if got := countStagingDirs(t, dir); got != 0 {
+			t.Fatalf("staging dirs after openKeyring = %d, want 0", got)
+		}
+
+		// Simulate another abandoned write occurring while ring is already open,
+		// then verify Remove cleans it up even though no committed item exists.
+		runCrashBeforeCommit(t, dir, key, "second-token")
+		if got := countStagingDirs(t, dir); got != 1 {
+			t.Fatalf("staging dirs after second crash = %d, want 1", got)
+		}
+
+		if err := ring.Remove(key); !errors.Is(err, keyring.ErrKeyNotFound) {
+			t.Fatalf("Remove = %v, want ErrKeyNotFound", err)
+		}
+		if got := countStagingDirs(t, dir); got != 0 {
+			t.Fatalf("staging dirs after Remove = %d, want 0", got)
+		}
+	})
+}
+
+func TestAtomicFileKeyringPreservesActiveStagingDir(t *testing.T) {
+	dir := t.TempDir()
+	key := TokenKey("someone@example.com")
+
+	ring, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring: %v", err)
+	}
+	if err := ring.Set(keyring.Item{Key: key, Data: []byte("tok")}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+
+	activeDir := filepath.Join(dir, tmpDirPrefix+"active")
+	if err := os.Mkdir(activeDir, 0o700); err != nil {
+		t.Fatalf("Mkdir active: %v", err)
+	}
+	activeLock, err := lockStagingDir(activeDir)
+	if err != nil {
+		t.Fatalf("lockStagingDir active: %v", err)
+	}
+	defer activeLock.Close()
+
+	abandonedDir := filepath.Join(dir, tmpDirPrefix+"abandoned")
+	if err := os.Mkdir(abandonedDir, 0o700); err != nil {
+		t.Fatalf("Mkdir abandoned: %v", err)
+	}
+	abandonedLock, err := lockStagingDir(abandonedDir)
+	if err != nil {
+		t.Fatalf("lockStagingDir abandoned: %v", err)
+	}
+	if err := abandonedLock.Close(); err != nil {
+		t.Fatalf("Close abandoned lock: %v", err)
+	}
+
+	if err := ring.Remove(key); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("active staging dir should be preserved while locked: %v", err)
+	}
+	if _, err := os.Stat(abandonedDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandoned staging dir stat = %v, want ErrNotExist", err)
+	}
+
+	// Once the active process releases its lock, subsequent cleanup removes it.
+	if err := activeLock.Close(); err != nil {
+		t.Fatalf("Close active lock: %v", err)
+	}
+	ring.cleanupAbandonedStaging()
+	if _, err := os.Stat(activeDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unlocked staging dir stat = %v, want ErrNotExist", err)
+	}
+}
+
+func TestAtomicFileKeyringCleansStaleLocklessStagingDir(t *testing.T) {
+	dir := t.TempDir()
+	key := TokenKey("someone@example.com")
+
+	ring, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring: %v", err)
+	}
+
+	freshDir := filepath.Join(dir, tmpDirPrefix+"fresh")
+	if err := os.Mkdir(freshDir, 0o700); err != nil {
+		t.Fatalf("Mkdir fresh: %v", err)
+	}
+
+	oldDir := filepath.Join(dir, tmpDirPrefix+"old")
+	if err := os.Mkdir(oldDir, 0o700); err != nil {
+		t.Fatalf("Mkdir old: %v", err)
+	}
+	past := time.Now().Add(-staleStagingAge - time.Minute)
+	if err := os.Chtimes(oldDir, past, past); err != nil {
+		t.Fatalf("Chtimes old: %v", err)
+	}
+
+	_ = ring.Remove(key)
+
+	if _, err := os.Stat(freshDir); err != nil {
+		t.Fatalf("fresh lockless staging dir should be preserved: %v", err)
+	}
+	if _, err := os.Stat(oldDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale lockless staging dir stat = %v, want ErrNotExist", err)
 	}
 }
