@@ -57,8 +57,9 @@ OLK_NO_WRITE=1 OLK_NO_SEND=1 OLK_NO_INPUT=1 \
 
 ## Errors
 
-When `--json` is set and a command fails (exiting non-zero), `olk` writes a
-structured JSON error object to stdout instead of plain text on stderr:
+When `--json` is set and a command fails after argument parsing (exiting
+non-zero), `olk` writes a structured JSON error object to stdout instead of
+plain text on stderr:
 
 ```json
 {
@@ -78,4 +79,11 @@ structured JSON error object to stdout instead of plain text on stderr:
 - Commands that already emitted a partial JSON result on stdout (such as
   `mail attachments --save --json` when one attachment fails) still exit
   non-zero without appending a second JSON document.
+- When `--wrap-untrusted` is also set, `error.message` is wrapped in
+  per-response `[UNTRUSTED:<id>] … [/UNTRUSTED:<id>]` markers alongside a
+  top-level `untrustedNotice` field so agents treat provider-controlled text in
+  error messages as data.
+- CLI syntax and flag parse errors (for example, a missing required argument)
+  are handled by the argument parser before command execution and are written
+  to stderr as plain text.
 - Without `--json`, errors are written to stderr as `Error: <message>`.
