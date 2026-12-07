@@ -121,17 +121,17 @@ func (c *mcpCache) setClient(key clientKey, client *graphapi.Client) *graphapi.C
 const transferTimeout = 2 * time.Hour
 
 type RunContext struct {
-	Ctx    context.Context
-	Flags  *RootFlags
+	Ctx   context.Context
+	Flags *RootFlags
 	// transferCtx, when non-nil, carries cancellation/signals without the
 	// default 60s API request deadline so large file transfers are not aborted
 	// by the default timeout. Nil when --timeout was explicitly requested.
 	transferCtx context.Context
 	client      *graphapi.Client
-	store  secrets.Store
-	cfg    *config.Config
-	cache  *mcpCache  // non-nil for MCP tool calls; caches store, cfg, client across calls
-	saves  *saveScope // set for MCP tool calls; nil for the CLI
+	store       secrets.Store
+	cfg         *config.Config
+	cache       *mcpCache  // non-nil for MCP tool calls; caches store, cfg, client across calls
+	saves       *saveScope // set for MCP tool calls; nil for the CLI
 	// stdinIsProtocol marks an MCP tool call, whose stdin is the client's
 	// connection rather than input for the command.
 	stdinIsProtocol bool
