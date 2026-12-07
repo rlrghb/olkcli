@@ -1,16 +1,26 @@
 package secrets
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/99designs/keyring"
 )
 
-const tmpDirPrefix = ".keyring-tmp-"
+const (
+	tmpDirPrefix    = ".keyring-tmp-"
+	stagingLockName = ".lock"
+)
+
+var (
+	errStagingLocked = errors.New("staging directory is locked by another process")
+	staleStagingAge  = 5 * time.Minute
+)
 
 // openKeyring opens a keyring for cfg, wrapping the file backend so that Set
 // writes to a staging directory and atomically renames into FileDir.
@@ -84,6 +94,7 @@ func newAtomicFileKeyring(cfg *keyring.Config) (*atomicFileKeyring, error) {
 		return nil, err
 	}
 	k.readRing = ring
+	k.cleanupAbandonedStaging()
 	return k, nil
 }
 
@@ -126,12 +137,21 @@ func (k *atomicFileKeyring) Set(item keyring.Item) error { //nolint:gocritic // 
 	if err := os.MkdirAll(k.dir, 0o700); err != nil {
 		return fmt.Errorf("creating keyring directory: %w", err)
 	}
+	k.cleanupAbandonedStaging()
 
 	tmpDir, err := os.MkdirTemp(k.dir, tmpDirPrefix)
 	if err != nil {
 		return fmt.Errorf("creating staging directory: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	lockFile, err := lockStagingDir(tmpDir)
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return fmt.Errorf("locking staging directory: %w", err)
+	}
+	defer func() {
+		_ = lockFile.Close()
+		_ = os.RemoveAll(tmpDir)
+	}()
 
 	staging, err := keyring.Open(keyring.Config{
 		AllowedBackends:  []keyring.BackendType{keyring.FileBackend},
@@ -149,11 +169,19 @@ func (k *atomicFileKeyring) Set(item keyring.Item) error { //nolint:gocritic // 
 	if err != nil {
 		return fmt.Errorf("reading staging directory: %w", err)
 	}
-	if len(entries) != 1 {
-		return fmt.Errorf("unexpected staging file count: %d", len(entries))
+	var name string
+	var itemCount int
+	for _, e := range entries {
+		if e.Name() == stagingLockName {
+			continue
+		}
+		name = e.Name()
+		itemCount++
+	}
+	if itemCount != 1 {
+		return fmt.Errorf("unexpected staging file count: %d", itemCount)
 	}
 
-	name := entries[0].Name()
 	src := filepath.Join(tmpDir, name)
 	dst := filepath.Join(k.dir, name)
 
@@ -172,11 +200,15 @@ func (k *atomicFileKeyring) Set(item keyring.Item) error { //nolint:gocritic // 
 	return nil
 }
 
-// Remove deletes an item from the file keyring.
+// Remove deletes an item from the file keyring and cleans up any abandoned
+// staging directories.
 func (k *atomicFileKeyring) Remove(key string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.readRing.Remove(key)
+
+	err := k.readRing.Remove(key)
+	k.cleanupAbandonedStaging()
+	return err
 }
 
 // Keys lists all keys in the file keyring, excluding staging directories.
@@ -196,6 +228,59 @@ func (k *atomicFileKeyring) Keys() ([]string, error) {
 		filtered = append(filtered, key)
 	}
 	return filtered, nil
+}
+
+func lockStagingDir(tmpDir string) (*os.File, error) {
+	lockPath := filepath.Join(tmpDir, stagingLockName)
+	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := tryFlockExclusive(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (k *atomicFileKeyring) cleanupAbandonedStaging() {
+	entries, err := os.ReadDir(k.dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), tmpDirPrefix) {
+			continue
+		}
+		cleanupStagingDir(filepath.Join(k.dir, entry.Name()), entry)
+	}
+}
+
+func cleanupStagingDir(tmpDir string, entry os.DirEntry) {
+	lockPath := filepath.Join(tmpDir, stagingLockName)
+	f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	if err == nil {
+		lockErr := tryFlockExclusive(f)
+		_ = f.Close()
+		if lockErr == nil {
+			_ = os.RemoveAll(tmpDir)
+			return
+		}
+		if errors.Is(lockErr, errStagingLocked) {
+			return
+		}
+		// If locking is unsupported on this filesystem, fall through to age check.
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	info, err := entry.Info()
+	if err != nil {
+		return
+	}
+	if time.Since(info.ModTime()) >= staleStagingAge {
+		_ = os.RemoveAll(tmpDir)
+	}
 }
 
 func syncFile(path string) error {
