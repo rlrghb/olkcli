@@ -87,8 +87,9 @@ func (c *AuthLoginCmd) Run(ctx *RunContext) error {
 	}
 	// Use a dedicated context for login — the global --timeout (default 60s)
 	// is too short for device-code flow which needs minutes for the user to
-	// open a browser and enter the code.
-	loginCtx, cancel := context.WithTimeout(context.Background(), loginTimeout)
+	// open a browser and enter the code — while still honouring signals and
+	// explicit --timeout values.
+	loginCtx, cancel := ctx.LongContext(loginTimeout)
 	defer cancel()
 	var info *msauth.AccountInfo
 	if c.Browser {
@@ -266,21 +267,17 @@ func (c *AuthListCmd) Run(ctx *RunContext) error {
 		return err
 	}
 
-	printer := ctx.Printer()
-
-	if ctx.Flags.JSON {
-		if len(accounts) == 0 {
-			return printer.PrintJSON([]msauth.AccountInfo{}, 0, "")
-		}
-		return printer.PrintJSON(accounts, len(accounts), "")
-	}
-
 	if len(accounts) == 0 {
 		fmt.Println("No accounts configured. Run 'olk auth login' to get started.")
 		return nil
 	}
 
 	defaultAccount := cfg.GetDefaultAccount()
+	printer := ctx.Printer()
+
+	if ctx.Flags.JSON {
+		return printer.PrintJSON(accounts, len(accounts), "")
+	}
 
 	headers := []string{"EMAIL", "NAME", "DEFAULT"}
 	rows := make([][]string, 0, len(accounts))
@@ -297,12 +294,6 @@ func (c *AuthListCmd) Run(ctx *RunContext) error {
 
 type AuthStatusCmd struct{}
 
-type authStatus struct {
-	Account       string `json:"account,omitempty"`
-	Authenticated bool   `json:"authenticated"`
-	Status        string `json:"status"`
-}
-
 func (c *AuthStatusCmd) Run(ctx *RunContext) error {
 	cfg, err := ctx.Config()
 	if err != nil {
@@ -314,12 +305,6 @@ func (c *AuthStatusCmd) Run(ctx *RunContext) error {
 		email = cfg.GetDefaultAccount()
 	}
 	if email == "" {
-		if ctx.Flags.JSON {
-			return ctx.Printer().PrintJSON(authStatus{
-				Authenticated: false,
-				Status:        "unconfigured",
-			}, 0, "")
-		}
 		fmt.Println("No account configured. Run 'olk auth login' to get started.")
 		return nil
 	}
@@ -327,19 +312,9 @@ func (c *AuthStatusCmd) Run(ctx *RunContext) error {
 	// Try to get a credential to verify token is valid
 	_, err = ctx.GraphClient()
 	if err != nil {
-		if !ctx.Flags.JSON {
-			fmt.Printf("Account: %s\nStatus: Invalid (token expired or revoked)\n", outfmt.Sanitize(email))
-			fmt.Println("Run 'olk auth login' to re-authenticate.")
-		}
+		fmt.Printf("Account: %s\nStatus: Invalid (token expired or revoked)\n", outfmt.Sanitize(email))
+		fmt.Println("Run 'olk auth login' to re-authenticate.")
 		return fmt.Errorf("graph client: %w", err)
-	}
-
-	if ctx.Flags.JSON {
-		return ctx.Printer().PrintJSON(authStatus{
-			Account:       email,
-			Authenticated: true,
-			Status:        "authenticated",
-		}, 1, "")
 	}
 
 	fmt.Printf("Account: %s\nStatus: Authenticated\n", outfmt.Sanitize(email))
