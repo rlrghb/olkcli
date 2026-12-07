@@ -190,9 +190,9 @@ func wrapGraph(cause error, format string, args ...any) error {
 	return &graphError{msg: fmt.Sprintf(format, args...), cause: cause}
 }
 
-// ErrorMetadata returns a stable, message-free code and status for JSON CLI
-// consumers. Graph errors retain their provider code and HTTP status; local
-// command failures use a fixed non-HTTP status.
+// ErrorMetadata returns a stable error code and status for JSON CLI consumers.
+// Graph errors retain their provider code and HTTP status; local command
+// failures use "CommandFailed" and status 0.
 func ErrorMetadata(err error) (code string, status int) {
 	var odataErr *odataerrors.ODataError
 	if errors.As(err, &odataErr) {

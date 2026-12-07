@@ -32,14 +32,17 @@ func (c *DriveVersionsCmd) Run(ctx *RunContext) error {
 		return err
 	}
 
+	printer := ctx.Printer()
+	if ctx.Flags.JSON {
+		if len(versions) == 0 {
+			return printer.PrintJSON([]any{}, 0, "")
+		}
+		return printer.PrintJSON(versions, len(versions), "")
+	}
+
 	if len(versions) == 0 {
 		fmt.Println("No versions.")
 		return nil
-	}
-
-	printer := ctx.Printer()
-	if ctx.Flags.JSON {
-		return printer.PrintJSON(versions, len(versions), "")
 	}
 
 	loc, _ := ctx.Timezone()

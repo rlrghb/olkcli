@@ -42,14 +42,16 @@ func (c *CalendarAttachmentsListCmd) Run(ctx *RunContext) error {
 	if err != nil {
 		return err
 	}
+	printer := ctx.Printer()
+	if ctx.Flags.JSON {
+		if attachments == nil {
+			attachments = []graphapi.CalendarAttachment{}
+		}
+		return printer.PrintJSON(attachments, len(attachments), "")
+	}
 	if len(attachments) == 0 {
 		fmt.Println("No attachments.")
 		return nil
-	}
-
-	printer := ctx.Printer()
-	if ctx.Flags.JSON {
-		return printer.PrintJSON(attachments, len(attachments), "")
 	}
 
 	headers := []string{calendarAttachmentIDHeader, calendarAttachmentNameHeader, calendarAttachmentTypeHeader, calendarAttachmentSizeHeader}
