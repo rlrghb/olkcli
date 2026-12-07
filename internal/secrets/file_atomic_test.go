@@ -430,8 +430,8 @@ func TestAtomicFileKeyringCleansAbandonedStagingOnRemove(t *testing.T) {
 			t.Fatalf("staging dirs after second crash = %d, want 1", got)
 		}
 
-		if err := ring.Remove(key); !errors.Is(err, keyring.ErrKeyNotFound) {
-			t.Fatalf("Remove = %v, want ErrKeyNotFound", err)
+		if err := ring.Remove(key); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Remove = %v, want os.ErrNotExist", err)
 		}
 		if got := countStagingDirs(t, dir); got != 0 {
 			t.Fatalf("staging dirs after Remove = %d, want 0", got)
