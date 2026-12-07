@@ -268,6 +268,9 @@ func (c *AuthListCmd) Run(ctx *RunContext) error {
 	}
 
 	if len(accounts) == 0 {
+		if ctx.Flags.JSON {
+			return ctx.Printer().PrintJSON([]msauth.AccountInfo{}, 0, "")
+		}
 		fmt.Println("No accounts configured. Run 'olk auth login' to get started.")
 		return nil
 	}
@@ -305,6 +308,15 @@ func (c *AuthStatusCmd) Run(ctx *RunContext) error {
 		email = cfg.GetDefaultAccount()
 	}
 	if email == "" {
+		if ctx.Flags.JSON {
+			return ctx.Printer().PrintJSON(struct {
+				Account       string `json:"account"`
+				Authenticated bool   `json:"authenticated"`
+				Status        string `json:"status"`
+			}{
+				Status: "unconfigured",
+			}, 0, "")
+		}
 		fmt.Println("No account configured. Run 'olk auth login' to get started.")
 		return nil
 	}
@@ -312,9 +324,23 @@ func (c *AuthStatusCmd) Run(ctx *RunContext) error {
 	// Try to get a credential to verify token is valid
 	_, err = ctx.GraphClient()
 	if err != nil {
-		fmt.Printf("Account: %s\nStatus: Invalid (token expired or revoked)\n", outfmt.Sanitize(email))
-		fmt.Println("Run 'olk auth login' to re-authenticate.")
+		if !ctx.Flags.JSON {
+			fmt.Printf("Account: %s\nStatus: Invalid (token expired or revoked)\n", outfmt.Sanitize(email))
+			fmt.Println("Run 'olk auth login' to re-authenticate.")
+		}
 		return fmt.Errorf("graph client: %w", err)
+	}
+
+	if ctx.Flags.JSON {
+		return ctx.Printer().PrintJSON(struct {
+			Account       string `json:"account"`
+			Authenticated bool   `json:"authenticated"`
+			Status        string `json:"status"`
+		}{
+			Account:       email,
+			Authenticated: true,
+			Status:        "authenticated",
+		}, 1, "")
 	}
 
 	fmt.Printf("Account: %s\nStatus: Authenticated\n", outfmt.Sanitize(email))
