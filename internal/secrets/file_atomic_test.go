@@ -532,3 +532,85 @@ func TestAtomicFileKeyringCleansStaleLocklessStagingDir(t *testing.T) {
 		t.Fatalf("stale lockless staging dir stat = %v, want ErrNotExist", err)
 	}
 }
+
+func TestAtomicFileKeyringSweepWaitsForInitializingWriter(t *testing.T) {
+	dir := t.TempDir()
+	key := TokenKey("someone@example.com")
+	otherKey := TokenKey("other@example.com")
+
+	writer, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring writer: %v", err)
+	}
+	sweeper, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring sweeper: %v", err)
+	}
+
+	initReached := make(chan string, 1)
+	releaseInit := make(chan struct{})
+	writer.beforeStageLock = func(tmpDir string) error {
+		// Create an unlocked .lock file to simulate the window right before
+		// acquiring the staging lock; the sweeper must still block until
+		// coordination finishes and must not delete tmpDir.
+		f, createErr := os.OpenFile(filepath.Join(tmpDir, stagingLockName), os.O_RDWR|os.O_CREATE, 0o600)
+		if createErr != nil {
+			return createErr
+		}
+		if closeErr := f.Close(); closeErr != nil {
+			return closeErr
+		}
+		initReached <- tmpDir
+		<-releaseInit
+		return nil
+	}
+
+	writeErrCh := make(chan error, 1)
+	go func() {
+		writeErrCh <- writer.Set(keyring.Item{Key: key, Data: []byte("persisted-token")})
+	}()
+
+	tmpDir := <-initReached
+
+	sweepDone := make(chan error, 1)
+	go func() {
+		sweepDone <- sweeper.Remove(otherKey)
+	}()
+
+	// Give the sweeper time to attempt cleanup while the writer is paused
+	// between creating the staging dir/.lock and locking it.
+	select {
+	case err := <-sweepDone:
+		close(releaseInit)
+		t.Fatalf("sweeper finished before initializing writer acquired staging lock (err=%v)", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if _, err := os.Stat(tmpDir); err != nil {
+		close(releaseInit)
+		t.Fatalf("staging dir %q removed while writer was initializing: %v", tmpDir, err)
+	}
+
+	close(releaseInit)
+
+	if err := <-writeErrCh; err != nil {
+		t.Fatalf("writer.Set: %v", err)
+	}
+	if err := <-sweepDone; !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sweeper.Remove = %v, want os.ErrNotExist", err)
+	}
+
+	got, err := sweeper.Get(key)
+	if err != nil {
+		t.Fatalf("sweeper.Get after Set: %v", err)
+	}
+	if string(got.Data) != "persisted-token" {
+		t.Fatalf("stored data = %q, want %q", got.Data, "persisted-token")
+	}
+}
