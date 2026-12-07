@@ -137,12 +137,12 @@ type RunContext struct {
 	stdinIsProtocol bool
 }
 
-// TransferContext returns a context for a long-running file transfer. When the
-// command is using only the default request timeout, the transfer detaches from
-// that short API deadline while retaining parent cancellation and signals,
-// bounded by transferTimeout. When --timeout was explicitly set, both the
-// explicit deadline and cancellation are preserved.
-func (r *RunContext) TransferContext() (context.Context, context.CancelFunc) {
+// LongContext returns a context for a long-running operation bounded by
+// timeout. When the command is using only the default request timeout, it
+// detaches from that short API deadline while retaining parent cancellation and
+// signals. When --timeout was explicitly set, both the explicit deadline and
+// cancellation are preserved.
+func (r *RunContext) LongContext(timeout time.Duration) (context.Context, context.CancelFunc) {
 	base := r.Ctx
 	if r.transferCtx != nil {
 		base = r.transferCtx
@@ -150,7 +150,13 @@ func (r *RunContext) TransferContext() (context.Context, context.CancelFunc) {
 	if base == nil {
 		base = context.Background()
 	}
-	return context.WithTimeout(base, transferTimeout)
+	return context.WithTimeout(base, timeout)
+}
+
+// TransferContext returns a context for a long-running file transfer bounded by
+// transferTimeout.
+func (r *RunContext) TransferContext() (context.Context, context.CancelFunc) {
+	return r.LongContext(transferTimeout)
 }
 
 // bodyOrStdin returns body, or when it is empty a body piped on stdin. An MCP
@@ -439,7 +445,6 @@ func Execute() int {
 	if path := selectedCommandPath(ctx); !commandAllowed(&cli.RootFlags, path) {
 		writeCommandError(
 			cli.JSON,
-			cli.WrapUntrusted,
 			fmt.Errorf(
 				"command %q is not allowed by --enable-commands/--disable-commands",
 				strings.Join(path, " "),
@@ -452,7 +457,7 @@ func Execute() int {
 
 	err := ctx.Run(runCtx)
 	if err != nil {
-		writeCommandError(cli.JSON, cli.WrapUntrusted, err, os.Stdout, os.Stderr)
+		writeCommandError(cli.JSON, err, os.Stdout, os.Stderr)
 		return 1
 	}
 	return 0
@@ -469,7 +474,6 @@ func (e *reportedInOutputError) Unwrap() error { return e.err }
 
 func writeCommandError(
 	jsonMode bool,
-	wrapUntrusted bool,
 	err error,
 	stdout io.Writer,
 	stderr io.Writer,
@@ -480,23 +484,14 @@ func writeCommandError(
 			return
 		}
 		code, status := graphapi.ErrorMetadata(err)
-		msg := outfmt.SanitizeMultiline(err.Error())
-		var notice string
-		if wrapUntrusted && msg != "" {
-			notice, msg = outfmt.WrapUntrustedText(msg)
-		}
 		value := struct {
-			UntrustedNotice string `json:"untrustedNotice,omitempty"`
-			Error           struct {
-				Code    string `json:"code"`
-				Status  int    `json:"status"`
-				Message string `json:"message,omitempty"`
+			Error struct {
+				Code   string `json:"code"`
+				Status int    `json:"status"`
 			} `json:"error"`
 		}{}
-		value.UntrustedNotice = notice
 		value.Error.Code = code
 		value.Error.Status = status
-		value.Error.Message = msg
 		if encodeErr := json.NewEncoder(stdout).Encode(value); encodeErr != nil {
 			fmt.Fprintln(stderr, "Error: JSON error output failed")
 		}
