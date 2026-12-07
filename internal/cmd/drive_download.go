@@ -66,7 +66,7 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 	filename := sanitizeFilename(item.Name)
 	destPath := filepath.Join(c.Output, filename)
 
-	txCtx, txCancel := transferContext(ctx.Ctx)
+	txCtx, txCancel := ctx.TransferContext()
 	defer txCancel()
 
 	if item.Size <= maxSmallDownload {
