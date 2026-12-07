@@ -16,3 +16,13 @@ func tryFlockExclusive(f *os.File) error {
 	}
 	return err
 }
+
+func flockExclusiveBlocking(f *os.File) error {
+	for {
+		err := unix.Flock(int(f.Fd()), unix.LOCK_EX)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return err
+	}
+}
