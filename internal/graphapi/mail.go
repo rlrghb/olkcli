@@ -31,8 +31,8 @@ var allowedOrderBy = map[string]bool{
 	"from/emailAddress/address":      true,
 }
 
-// safeEmailPattern validates basic email format.
-var safeEmailPattern = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
+// safeEmailPattern validates basic email format, including apostrophes and #EXT# guest UPNs.
+var safeEmailPattern = regexp.MustCompile(`^[a-zA-Z0-9._%+\-'#]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 
 // maxAttachmentBytes is the hard limit for attachment downloads (50 MB).
 // Applied in the API layer so oversized content is rejected before reaching callers.
