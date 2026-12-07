@@ -35,6 +35,24 @@ func TestResolveMailboxTarget_Valid(t *testing.T) {
 	}
 }
 
+func TestResolveMailboxTarget_ApostropheAndExtUPN(t *testing.T) {
+	cases := []string{
+		"O'Brien@example.com",
+		"alice_example.com#EXT#@contoso.onmicrosoft.com",
+	}
+	for _, in := range cases {
+		t.Run(in, func(t *testing.T) {
+			got, err := resolveMailboxTarget(in)
+			if err != nil {
+				t.Fatalf("valid mailbox %q should pass, got err: %v", in, err)
+			}
+			if got != in {
+				t.Errorf("got %q, want %q", got, in)
+			}
+		})
+	}
+}
+
 func TestResolveMailboxTarget_TrimsAroundValid(t *testing.T) {
 	got, err := resolveMailboxTarget("  boss@example.com  ")
 	if err != nil {
@@ -107,16 +125,14 @@ func TestBuildMailFilter_FromInvalid(t *testing.T) {
 
 func TestBuildMailFilter_QuotesEscaped(t *testing.T) {
 	// OData escapes single quotes by doubling them. An apostrophe in the local
-	// part of an email is technically valid; we want the resulting filter to
-	// not introduce an injection.
+	// part of an email is valid; ensure quotes get doubled to prevent injection.
 	got, err := buildMailFilter(false, "o'connor@example.com", "", "")
-	// safeEmailPattern does NOT allow apostrophes, so this should currently
-	// reject upstream of the escape step. Document that behavior.
-	if err == nil {
-		// If ValidateEmail ever loosens, ensure quotes get doubled.
-		if !strings.Contains(got, "o''connor") {
-			t.Errorf("expected escaped o''connor in filter, got %q", got)
-		}
+	if err != nil {
+		t.Fatalf("apostrophe in local part should be valid, got err: %v", err)
+	}
+	want := "from/emailAddress/address eq 'o''connor@example.com'"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
