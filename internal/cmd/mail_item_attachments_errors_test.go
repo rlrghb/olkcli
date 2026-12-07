@@ -224,7 +224,7 @@ func TestMailAttachmentsSaveJSONIsOneDocumentOnPartialFailure(t *testing.T) {
 		t.Fatal("want a non-zero exit for the failed attachment")
 	}
 	var full, errOut bytes.Buffer
-	writeCommandError(true, err, &full, &errOut)
+	writeCommandError(true, false, err, &full, &errOut)
 	combined := stdout + full.String()
 
 	decoder := json.NewDecoder(strings.NewReader(combined))
