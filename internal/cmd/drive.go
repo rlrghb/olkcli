@@ -1,13 +1,10 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
@@ -114,28 +111,12 @@ func isDeniedIP(ip net.IP) bool {
 }
 
 const (
-	// transferTimeout bounds large OneDrive file transfers (up to 2 GB). The global
-	// --timeout (default 60s, max 600s) is intended for normal Graph API requests
-	// and is too short for multi-hundred-megabyte or gigabyte transfers.
-	transferTimeout               = 2 * time.Hour
 	transferDialTimeout           = 30 * time.Second
 	transferTLSHandshakeTimeout   = 15 * time.Second
 	transferResponseHeaderTimeout = 30 * time.Second
 	transferIdleConnTimeout       = 90 * time.Second
 	transferMaxIdleConns          = 100
 )
-
-// transferContext returns a context for a large file transfer that is detached
-// from the short global --timeout deadline while still honouring OS interrupts
-// and a generous upper bound (transferTimeout).
-func transferContext(parent context.Context) (context.Context, context.CancelFunc) {
-	sigCtx, stop := signal.NotifyContext(context.WithoutCancel(parent), os.Interrupt, syscall.SIGTERM)
-	ctx, cancel := context.WithTimeout(sigCtx, transferTimeout)
-	return ctx, func() {
-		cancel()
-		stop()
-	}
-}
 
 var (
 	sharedDownloadClientOnce sync.Once
