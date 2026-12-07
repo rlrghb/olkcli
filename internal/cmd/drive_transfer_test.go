@@ -135,20 +135,85 @@ func TestHardenedDownloadClientSharedAndTimeouts(t *testing.T) {
 	}
 }
 
-func TestTransferContextDetachesParentDeadline(t *testing.T) {
-	parent, parentCancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer parentCancel()
+func TestRunContextTransferContext(t *testing.T) {
+	t.Run("default timeout detaches short API deadline while retaining cancellation", func(t *testing.T) {
+		baseCtx, baseCancel := context.WithCancel(context.Background())
+		defer baseCancel()
 
-	txCtx, txCancel := transferContext(parent)
-	defer txCancel()
+		apiCtx, apiCancel := context.WithTimeout(baseCtx, 10*time.Millisecond)
+		defer apiCancel()
 
-	<-parent.Done()
-	if txCtx.Err() != nil {
-		t.Fatalf("transferContext expired with parent: %v", txCtx.Err())
-	}
-	deadline, ok := txCtx.Deadline()
-	if !ok || time.Until(deadline) < time.Hour {
-		t.Fatalf("transferContext deadline = (%v, %v), want >= 1h remaining", deadline, ok)
+		rc := &RunContext{Ctx: apiCtx, transferCtx: baseCtx}
+		txCtx, txCancel := rc.TransferContext()
+		defer txCancel()
+
+		<-apiCtx.Done()
+		if txCtx.Err() != nil {
+			t.Fatalf("TransferContext expired with default API deadline: %v", txCtx.Err())
+		}
+		deadline, ok := txCtx.Deadline()
+		if !ok || time.Until(deadline) < time.Hour {
+			t.Fatalf("TransferContext deadline = (%v, %v), want >= 1h remaining", deadline, ok)
+		}
+
+		baseCancel()
+		<-txCtx.Done()
+		if !errors.Is(txCtx.Err(), context.Canceled) {
+			t.Fatalf("TransferContext err after base cancel = %v, want context.Canceled", txCtx.Err())
+		}
+	})
+
+	t.Run("explicit timeout preserves caller deadline", func(t *testing.T) {
+		explicitCtx, explicitCancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+		defer explicitCancel()
+
+		rc := &RunContext{Ctx: explicitCtx}
+		txCtx, txCancel := rc.TransferContext()
+		defer txCancel()
+
+		<-txCtx.Done()
+		if !errors.Is(txCtx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("TransferContext err = %v, want context.DeadlineExceeded", txCtx.Err())
+		}
+	})
+
+	t.Run("explicit context cancellation propagates to transfer", func(t *testing.T) {
+		explicitCtx, explicitCancel := context.WithCancel(context.Background())
+		rc := &RunContext{Ctx: explicitCtx}
+		txCtx, txCancel := rc.TransferContext()
+		defer txCancel()
+
+		explicitCancel()
+		<-txCtx.Done()
+		if !errors.Is(txCtx.Err(), context.Canceled) {
+			t.Fatalf("TransferContext err = %v, want context.Canceled", txCtx.Err())
+		}
+	})
+}
+
+func TestFlagSetTimeoutDetection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want bool
+	}{
+		{"default", []string{"version"}, false},
+		{"explicit", []string{"--timeout", "1", "version"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cli := &CLI{}
+			k, err := newKongParser(cli)
+			if err != nil {
+				t.Fatalf("newKongParser: %v", err)
+			}
+			kctx, err := k.Parse(tc.argv)
+			if err != nil {
+				t.Fatalf("Parse(%v): %v", tc.argv, err)
+			}
+			if got := flagSet(kctx, "timeout"); got != tc.want {
+				t.Errorf("flagSet(timeout) = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -167,7 +232,7 @@ func TestUploadChunks_RetryAndResume(t *testing.T) {
 				return statusResponse(r, http.StatusServiceUnavailable), nil
 			}
 			body, _ := io.ReadAll(r.Body)
-			if !bytes.Equal(body, data) {
+			if string(body) != string(data) {
 				t.Errorf("uploaded %q, want %q", body, data)
 			}
 			return statusResponse(r, http.StatusCreated), nil
@@ -235,4 +300,27 @@ func TestUploadChunks_RetryAndResume(t *testing.T) {
 			t.Errorf("resumed Content-Range = %q, want %q", resumedRange, "bytes 10-19/20")
 		}
 	})
+}
+
+func TestUploadChunks_CancelledDuringTransfer(t *testing.T) {
+	prevDelay := chunkRetryBaseDelay
+	chunkRetryBaseDelay = 5 * time.Second
+	t.Cleanup(func() { chunkRetryBaseDelay = prevDelay })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	data := []byte("0123456789abcdefghij")
+	calls := 0
+	tr := transportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		cancel()
+		return statusResponse(r, http.StatusServiceUnavailable), nil
+	})
+
+	err := uploadChunks(ctx, &http.Client{Transport: tr}, uploadURL, bytes.NewReader(data), int64(len(data)))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("uploadChunks err = %v, want context.Canceled", err)
+	}
+	if calls != 1 {
+		t.Errorf("calls = %d, want 1 (should not retry after cancellation)", calls)
+	}
 }
