@@ -191,27 +191,29 @@ func TestRunContextTransferContext(t *testing.T) {
 	})
 }
 
-func TestFlagSetTimeoutDetection(t *testing.T) {
+func TestTimeoutExplicitDetection(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	withEnv := func(k string) string {
+		if k == "OLK_TIMEOUT" {
+			return "30"
+		}
+		return ""
+	}
 	for _, tc := range []struct {
-		name string
-		argv []string
-		want bool
+		name   string
+		argv   []string
+		getenv func(string) string
+		want   bool
 	}{
-		{"default", []string{"version"}, false},
-		{"explicit", []string{"--timeout", "1", "version"}, true},
+		{"default", []string{"drive", "download", "id"}, noEnv, false},
+		{"explicit flag", []string{"--timeout", "1", "drive", "download", "id"}, noEnv, true},
+		{"explicit equals", []string{"--timeout=60", "drive", "download", "id"}, noEnv, true},
+		{"explicit env", []string{"drive", "download", "id"}, withEnv, true},
+		{"after double dash", []string{"drive", "download", "--", "--timeout"}, noEnv, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cli := &CLI{}
-			k, err := newKongParser(cli)
-			if err != nil {
-				t.Fatalf("newKongParser: %v", err)
-			}
-			kctx, err := k.Parse(tc.argv)
-			if err != nil {
-				t.Fatalf("Parse(%v): %v", tc.argv, err)
-			}
-			if got := flagSet(kctx, "timeout"); got != tc.want {
-				t.Errorf("flagSet(timeout) = %v, want %v", got, tc.want)
+			if got := timeoutExplicit(tc.argv, tc.getenv); got != tc.want {
+				t.Errorf("timeoutExplicit(%v) = %v, want %v", tc.argv, got, tc.want)
 			}
 		})
 	}
