@@ -40,6 +40,9 @@ func (c *Client) SearchPeople(ctx context.Context, query string, top int32) ([]P
 	if err != nil {
 		return nil, enterpriseError("searching people", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("searching people: %w", errNilResponse)
+	}
 
 	people := make([]Person, 0, len(resp.GetValue()))
 	for _, p := range resp.GetValue() {
@@ -91,6 +94,9 @@ func (c *Client) SearchDirectory(ctx context.Context, query string, top int32) (
 	resp, err := c.inner.Users().Get(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("searching directory: %s", graphErrorMessage(err))
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("searching directory: %w", errNilResponse)
 	}
 
 	people := make([]Person, 0, len(resp.GetValue()))
