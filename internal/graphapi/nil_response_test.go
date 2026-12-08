@@ -3,7 +3,6 @@ package graphapi
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 	"time"
 )
@@ -13,9 +12,7 @@ func TestDeltaAndListEndpointsNilResponse(t *testing.T) {
 	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	end := now.Add(24 * time.Hour)
 
-	client := testGraphClient(t, func(req *http.Request) *http.Response {
-		return graphEmptyResponse(req)
-	})
+	client := testGraphClient(t, graphEmptyResponse)
 
 	cases := []struct {
 		name string
