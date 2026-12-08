@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -17,17 +18,38 @@ type MailSendCmd struct {
 	CC          []string `help:"CC recipients"`
 	BCC         []string `help:"BCC recipients"`
 	HTML        bool     `help:"Send body as HTML"`
-	Attach      []string `help:"File paths to attach" type:"path"`
+	Attach      []string `help:"File paths to attach (total under 3 MB)" type:"path"`
 	Importance  string   `help:"Message importance: low|normal|high" enum:",low,normal,high" default:""`
 	ReadReceipt bool     `help:"Request a read receipt"`
 }
 
-const (
-	// maxAttachmentTotal is the Graph API limit for total attachment size (35 MB).
-	maxAttachmentTotal = 35 << 20
-	// maxBodySize is the maximum email body size (4 MB).
-	maxBodySize = 4 << 20
-)
+// maxBodySize is the maximum email body size (4 MB).
+const maxBodySize = 4 << 20
+
+var fallbackAttachmentMIMETypes = map[string]string{
+	".csv":  "text/csv; charset=utf-8",
+	".doc":  "application/msword",
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".json": "application/json",
+	".md":   "text/markdown; charset=utf-8",
+	".ppt":  "application/vnd.ms-powerpoint",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".xls":  "application/vnd.ms-excel",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+func detectAttachmentContentType(path string, data []byte) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext != "" {
+		if ct := mime.TypeByExtension(ext); ct != "" {
+			return ct
+		}
+		if ct, ok := fallbackAttachmentMIMETypes[ext]; ok {
+			return ct
+		}
+	}
+	return http.DetectContentType(data)
+}
 
 func (c *MailSendCmd) Run(ctx *RunContext) error {
 	target, err := resolveMailboxTarget(ctx.Flags.Mailbox)
@@ -59,23 +81,25 @@ func (c *MailSendCmd) Run(ctx *RunContext) error {
 	// Process attachments
 	var attachments []graphapi.AttachmentInput
 	if len(c.Attach) > 0 {
+		attachments = make([]graphapi.AttachmentInput, 0, len(c.Attach))
 		var totalSize int64
 		for _, path := range c.Attach {
-			// Each file may use what the earlier ones left of the limit.
-			data, err := readLocalFile(path, maxAttachmentTotal-totalSize)
+			// Graph's sendMail endpoint takes inline attachments, which must stay
+			// strictly under 3 MB total (MaxInlineAttachmentBytes).
+			remaining := int64(graphapi.MaxInlineAttachmentBytes) - 1 - totalSize
+			data, err := readLocalFile(path, remaining)
 			if err != nil {
-				return fmt.Errorf("attachment %q: %w", path, err)
+				return fmt.Errorf("attachment %q (attachments must be under 3 MB total): %w", path, err)
 			}
 
 			totalSize += int64(len(data))
-			if totalSize > maxAttachmentTotal {
-				return fmt.Errorf("total attachment size exceeds 35MB Graph API limit")
+			if totalSize >= graphapi.MaxInlineAttachmentBytes {
+				return fmt.Errorf("total attachment size must be under 3 MB (Graph simple-attachment limit)")
 			}
 
-			contentType := http.DetectContentType(data)
 			attachments = append(attachments, graphapi.AttachmentInput{
 				Name:        filepath.Base(path),
-				ContentType: contentType,
+				ContentType: detectAttachmentContentType(path, data),
 				Content:     data,
 			})
 		}
