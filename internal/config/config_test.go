@@ -206,7 +206,7 @@ func TestSave_PreservesSymlink(t *testing.T) {
 		t.Fatalf("Unmarshal target: %v", err)
 	}
 	if saved.Timezone != "America/New_York" || saved.DefaultAccount != "alice@example.com" {
-		t.Errorf("unexpected target contents: %+v", saved)
+		t.Errorf("unexpected target contents: timezone=%q default_account=%q", saved.Timezone, saved.DefaultAccount)
 	}
 }
 
