@@ -15,6 +15,11 @@ type Config struct {
 	Clients        map[string]Client `json:"clients,omitempty"`
 	Timezone       string            `json:"timezone,omitempty"`
 	mu             sync.RWMutex
+
+	dirtyDefault   bool
+	dirtyTimezone  bool
+	dirtyClients   map[string]Client
+	removedClients map[string]struct{}
 }
 
 // Client represents an OAuth2 client configuration
@@ -30,22 +35,21 @@ const (
 
 // Load reads config from disk
 func Load() (*Config, error) {
+	return loadFromDisk()
+}
+
+func loadFromDisk() (*Config, error) {
 	cfg := &Config{
 		Clients: make(map[string]Client),
 	}
 
 	path := ConfigFilePath()
-	info, err := os.Lstat(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return cfg, nil
 		}
 		return nil, err
-	}
-
-	// Reject symlinks to prevent redirection attacks.
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("config file %s is a symlink, refusing to load", path)
 	}
 
 	// Warn if config file is readable by others (Unix only).
@@ -72,20 +76,124 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
-// Save writes config to disk
-func (c *Config) Save() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if err := EnsureConfigDir(); err != nil {
-		return err
-	}
-
-	data, err := json.MarshalIndent(c, "", "  ")
+// Update performs an atomic read-modify-write of the config under the
+// cross-process config lock so concurrent processes do not lose each other's
+// changes.
+func Update(fn func(*Config) error) error {
+	unlock, err := lockConfig()
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(ConfigFilePath(), data, 0o600)
+	defer unlock()
+
+	cfg, err := loadFromDisk()
+	if err != nil {
+		return err
+	}
+	if err := fn(cfg); err != nil {
+		return err
+	}
+	return writeConfigLocked(cfg)
+}
+
+// Save writes config to disk
+func (c *Config) Save() error {
+	unlock, err := lockConfig()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	hasTrackedChanges := c.dirtyDefault || c.dirtyTimezone || len(c.dirtyClients) > 0 || len(c.removedClients) > 0
+	toWrite := c
+	if hasTrackedChanges {
+		diskCfg, err := loadFromDisk()
+		if err != nil {
+			return err
+		}
+		for email := range c.removedClients {
+			delete(diskCfg.Clients, email)
+			if diskCfg.DefaultAccount == email {
+				diskCfg.DefaultAccount = ""
+			}
+		}
+		for email, client := range c.dirtyClients {
+			diskCfg.Clients[email] = client
+		}
+		if c.dirtyDefault {
+			diskCfg.DefaultAccount = c.DefaultAccount
+		}
+		if c.dirtyTimezone {
+			diskCfg.Timezone = c.Timezone
+		}
+		toWrite = diskCfg
+	}
+
+	if err := writeConfigLocked(toWrite); err != nil {
+		return err
+	}
+
+	if hasTrackedChanges {
+		c.DefaultAccount = toWrite.DefaultAccount
+		c.Timezone = toWrite.Timezone
+		c.Clients = toWrite.Clients
+		c.dirtyDefault = false
+		c.dirtyTimezone = false
+		c.dirtyClients = nil
+		c.removedClients = nil
+	}
+	return nil
+}
+
+func writeConfigLocked(cfg *Config) error {
+	targetPath, err := resolveConfigPath(ConfigFilePath())
+	if err != nil {
+		return err
+	}
+	if dir := filepath.Dir(targetPath); dir != ConfigDir() {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(targetPath, data, 0o600)
+}
+
+// resolveConfigPath resolves symlinks (including dangling symlinks) so atomic
+// writes update the target file rather than replacing a dotfile symlink.
+func resolveConfigPath(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return path, nil
+		}
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return path, nil
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", err
+	}
+	target, readErr := os.Readlink(path)
+	if readErr != nil {
+		return "", readErr
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	return filepath.Clean(target), nil
 }
 
 // atomicWriteFile writes data to a temp file then renames it to the target path,
@@ -125,6 +233,7 @@ func (c *Config) SetDefaultAccount(email string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.DefaultAccount = email
+	c.dirtyDefault = true
 }
 
 // GetDefaultAccount returns the default account
@@ -142,6 +251,11 @@ func (c *Config) SetClient(email string, client Client) {
 		c.Clients = make(map[string]Client)
 	}
 	c.Clients[email] = client
+	if c.dirtyClients == nil {
+		c.dirtyClients = make(map[string]Client)
+	}
+	c.dirtyClients[email] = client
+	delete(c.removedClients, email)
 }
 
 // GetClient returns the client config for an account, or defaults
@@ -162,6 +276,7 @@ func (c *Config) SetTimezone(tz string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Timezone = tz
+	c.dirtyTimezone = true
 }
 
 // GetTimezone returns the configured display timezone
@@ -176,7 +291,13 @@ func (c *Config) RemoveAccount(email string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.Clients, email)
+	delete(c.dirtyClients, email)
+	if c.removedClients == nil {
+		c.removedClients = make(map[string]struct{})
+	}
+	c.removedClients[email] = struct{}{}
 	if c.DefaultAccount == email {
 		c.DefaultAccount = ""
+		c.dirtyDefault = false
 	}
 }
