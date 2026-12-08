@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -20,12 +21,22 @@ func ConfigDir() string {
 	if dir := os.Getenv("OLK_CONFIG_DIR"); dir != "" {
 		return dir
 	}
-	home, err := os.UserConfigDir()
-	if err != nil {
-		home = os.Getenv("HOME")
+	if dir, err := os.UserConfigDir(); err == nil && filepath.IsAbs(dir) {
+		return filepath.Join(dir, Namespace)
+	}
+	if home := os.Getenv("HOME"); home != "" && filepath.IsAbs(home) {
 		return filepath.Join(home, ".config", Namespace)
 	}
-	return filepath.Join(home, Namespace)
+	base := os.TempDir()
+	if !filepath.IsAbs(base) {
+		if abs, err := filepath.Abs(base); err == nil {
+			base = abs
+		}
+	}
+	if uid := os.Getuid(); uid >= 0 {
+		return filepath.Join(base, fmt.Sprintf("%s-%d", DefaultNamespace, uid), Namespace)
+	}
+	return filepath.Join(base, Namespace)
 }
 
 func AccountsDir() string {
@@ -34,6 +45,10 @@ func AccountsDir() string {
 
 func ConfigFilePath() string {
 	return filepath.Join(ConfigDir(), "config.json")
+}
+
+func configLockPath() string {
+	return filepath.Join(ConfigDir(), "config.lock")
 }
 
 func EnsureConfigDir() error {
