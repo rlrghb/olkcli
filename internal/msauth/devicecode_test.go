@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -133,5 +134,146 @@ func TestPollForTokenCancellationIsNotExpiry(t *testing.T) {
 	}
 	if errors.Is(err, ErrDeviceCodeExpired) {
 		t.Fatal("a cancelled login must not be reported as an expired code")
+	}
+}
+
+func TestPollForTokenRetriesTransientErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		failFirst func(w http.ResponseWriter)
+	}{
+		{
+			name: "transport error on connection drop",
+			failFirst: func(w http.ResponseWriter) {
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hj.Hijack(); err == nil {
+						conn.Close()
+					}
+				}
+			},
+		},
+		{
+			name: "unexpected EOF reading body",
+			failFirst: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("partial"))
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hj.Hijack(); err == nil {
+						conn.Close()
+					}
+				}
+			},
+		},
+		{
+			name: "503 service unavailable",
+			failFirst: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				fmt.Fprint(w, "service unavailable")
+			},
+		},
+		{
+			name: "429 too many requests",
+			failFirst: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				fmt.Fprint(w, `{"error":"temporarily_unavailable","error_description":"busy"}`)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				switch attempts.Add(1) {
+				case 1:
+					tt.failFirst(w)
+				case 2:
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"error":"authorization_pending"}`)
+				default:
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"access_token":"tok","refresh_token":"ref","expires_in":3600,"token_type":"Bearer"}`)
+				}
+			}))
+			defer srv.Close()
+			overrideAuthority(t, srv.URL)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			tok, err := PollForToken(ctx, testClientID, testTenantID, "device-code", 1, 60, "verifier", false)
+			if err != nil {
+				t.Fatalf("PollForToken() unexpected error: %v", err)
+			}
+			if tok.AccessToken != "tok" || tok.RefreshToken != "ref" {
+				t.Fatalf("PollForToken() = %+v, want access_token=tok refresh_token=ref", tok)
+			}
+			if got := attempts.Load(); got != 3 {
+				t.Errorf("attempts = %d, want 3", got)
+			}
+		})
+	}
+}
+
+func TestPollForTokenResetsTransientErrorCountOnPending(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := attempts.Add(1)
+		switch {
+		case n <= 3:
+			w.WriteHeader(http.StatusBadGateway)
+		case n == 4:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":"authorization_pending"}`)
+		case n <= 7:
+			w.WriteHeader(http.StatusGatewayTimeout)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"tok","refresh_token":"ref","expires_in":3600,"token_type":"Bearer"}`)
+		}
+	}))
+	defer srv.Close()
+	overrideAuthority(t, srv.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	tok, err := PollForToken(ctx, testClientID, testTenantID, "device-code", 1, 60, "verifier", false)
+	if err != nil {
+		t.Fatalf("PollForToken() unexpected error: %v", err)
+	}
+	if tok.AccessToken != "tok" {
+		t.Fatalf("PollForToken() = %+v, want access_token=tok", tok)
+	}
+	if got := attempts.Load(); got != 8 {
+		t.Errorf("attempts = %d, want 8", got)
+	}
+}
+
+func TestPollForTokenAbortsAfterMaxTransientRetries(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	overrideAuthority(t, srv.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := PollForToken(ctx, testClientID, testTenantID, "device-code", 1, 60, "verifier", false)
+	if err == nil {
+		t.Fatal("expected error after exhausting transient retries")
+	}
+	if !strings.Contains(err.Error(), "503") {
+		t.Errorf("error = %v, want status 503", err)
+	}
+	if got := attempts.Load(); got != maxTransientRetries+1 {
+		t.Errorf("attempts = %d, want %d", got, maxTransientRetries+1)
 	}
 }
