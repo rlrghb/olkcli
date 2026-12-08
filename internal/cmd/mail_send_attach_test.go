@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -146,10 +144,6 @@ func TestMailSendAttachmentSendsExtensionContentType(t *testing.T) {
 	_, calls, err := runMailCommand(t, []string{"mail", "send"},
 		[]string{"--to", "a@example.com", "--subject", "Proposal", "--body", "See attached", "--attach", docxPath},
 		func(req *http.Request) *http.Response {
-			body, readErr := io.ReadAll(req.Body)
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
 			var payload struct {
 				Message struct {
 					Attachments []struct {
@@ -158,8 +152,8 @@ func TestMailSendAttachmentSendsExtensionContentType(t *testing.T) {
 					} `json:"attachments"`
 				} `json:"message"`
 			}
-			if unmarshalErr := json.Unmarshal(body, &payload); unmarshalErr != nil {
-				t.Fatal(unmarshalErr)
+			if decodeErr := decodeGraphJSON(req.Body, &payload); decodeErr != nil {
+				t.Fatal(decodeErr)
 			}
 			if len(payload.Message.Attachments) != 1 {
 				t.Fatalf("got %d attachments, want 1", len(payload.Message.Attachments))
