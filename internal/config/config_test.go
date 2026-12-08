@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -133,15 +134,16 @@ func TestSave_PermissionsAre0600(t *testing.T) {
 	}
 }
 
-func TestLoad_RejectsSymlink(t *testing.T) {
+func TestLoad_FollowsSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink-creation requires elevated perms on windows")
 	}
 	dir := useTempConfigDir(t)
 
-	// Create a real target file and symlink the config path to it.
-	target := filepath.Join(dir, "target.json")
-	if err := os.WriteFile(target, []byte(`{"default_account":"x"}`), 0o600); err != nil {
+	// Simulate a dotfile manager (e.g., stow) symlinking config.json to a target file.
+	dotfilesDir := t.TempDir()
+	target := filepath.Join(dotfilesDir, "config.json")
+	if err := os.WriteFile(target, []byte(`{"default_account":"alice@example.com"}`), 0o600); err != nil {
 		t.Fatalf("write target: %v", err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -151,9 +153,100 @@ func TestLoad_RejectsSymlink(t *testing.T) {
 		t.Fatalf("symlink: %v", err)
 	}
 
-	_, err := Load()
-	if err == nil {
-		t.Fatalf("Load should refuse symlinked config file")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load should follow symlinked config file: %v", err)
+	}
+	if cfg.GetDefaultAccount() != "alice@example.com" {
+		t.Errorf("DefaultAccount: got %q, want alice@example.com", cfg.GetDefaultAccount())
+	}
+}
+
+func TestSave_PreservesSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink-creation requires elevated perms on windows")
+	}
+	dir := useTempConfigDir(t)
+
+	dotfilesDir := t.TempDir()
+	target := filepath.Join(dotfilesDir, "config.json")
+	if err := os.WriteFile(target, []byte(`{"default_account":"alice@example.com"}`), 0o600); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Symlink(target, ConfigFilePath()); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cfg.SetTimezone("America/New_York")
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	info, err := os.Lstat(ConfigFilePath())
+	if err != nil {
+		t.Fatalf("Lstat: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("Save should preserve symlink at %s", ConfigFilePath())
+	}
+
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("ReadFile target: %v", err)
+	}
+	var saved Config
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("Unmarshal target: %v", err)
+	}
+	if saved.Timezone != "America/New_York" || saved.DefaultAccount != "alice@example.com" {
+		t.Errorf("unexpected target contents: %+v", saved)
+	}
+}
+
+func TestLoadSave_DanglingSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink-creation requires elevated perms on windows")
+	}
+	dir := useTempConfigDir(t)
+
+	dotfilesDir := t.TempDir()
+	target := filepath.Join(dotfilesDir, "nested", "config.json")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Symlink(target, ConfigFilePath()); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load on dangling symlink: %v", err)
+	}
+	cfg.SetDefaultAccount("bob@example.com")
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save on dangling symlink: %v", err)
+	}
+
+	info, err := os.Lstat(ConfigFilePath())
+	if err != nil {
+		t.Fatalf("Lstat: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("Save should preserve dangling symlink at %s", ConfigFilePath())
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load after Save: %v", err)
+	}
+	if loaded.GetDefaultAccount() != "bob@example.com" {
+		t.Errorf("DefaultAccount: got %q, want bob@example.com", loaded.GetDefaultAccount())
 	}
 }
 
@@ -266,5 +359,106 @@ func TestConfigDir_UsesTheBuildNamespace(t *testing.T) {
 	dev := ConfigDir()
 	if filepath.Base(dev) != "olk-dev" || filepath.Dir(dev) != filepath.Dir(release) {
 		t.Fatalf("development ConfigDir = %q, want olk-dev beside %q", dev, release)
+	}
+}
+
+func TestConcurrentLoadModifySave_PreservesAllWrites(t *testing.T) {
+	useTempConfigDir(t)
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			cfg, err := Load()
+			if err != nil {
+				errs <- err
+				return
+			}
+			email := fmt.Sprintf("user%d@example.com", idx)
+			cfg.SetClient(email, Client{ClientID: fmt.Sprintf("cid-%d", idx)})
+			if idx == 0 {
+				cfg.SetTimezone("UTC")
+			}
+			if err := cfg.Save(); err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Save error: %v", err)
+	}
+
+	final, err := Load()
+	if err != nil {
+		t.Fatalf("final Load: %v", err)
+	}
+	if len(final.Clients) != workers {
+		t.Fatalf("expected %d clients preserved, got %d: %+v", workers, len(final.Clients), final.Clients)
+	}
+	if final.GetTimezone() != "UTC" {
+		t.Errorf("expected Timezone UTC preserved, got %q", final.GetTimezone())
+	}
+}
+
+func TestConcurrentUpdate_PreservesAllWrites(t *testing.T) {
+	useTempConfigDir(t)
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			err := Update(func(cfg *Config) error {
+				email := fmt.Sprintf("acct%d@example.com", idx)
+				cfg.SetClient(email, Client{ClientID: fmt.Sprintf("cid-%d", idx)})
+				if cfg.GetDefaultAccount() == "" {
+					cfg.SetDefaultAccount(email)
+				}
+				return nil
+			})
+			if err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Update error: %v", err)
+	}
+
+	final, err := Load()
+	if err != nil {
+		t.Fatalf("final Load: %v", err)
+	}
+	if len(final.Clients) != workers {
+		t.Fatalf("expected %d clients preserved, got %d", workers, len(final.Clients))
+	}
+	if final.GetDefaultAccount() == "" {
+		t.Errorf("expected DefaultAccount to be set")
+	}
+}
+
+func TestConfigDir_EmptyHome_ReturnsAbsolutePath(t *testing.T) {
+	t.Setenv("OLK_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	t.Setenv("APPDATA", "")
+
+	dir := ConfigDir()
+	if !filepath.IsAbs(dir) {
+		t.Fatalf("ConfigDir() = %q, want an absolute path when HOME is empty", dir)
+	}
+	if filepath.Base(dir) != Namespace {
+		t.Fatalf("ConfigDir() = %q, want base %q", dir, Namespace)
 	}
 }
