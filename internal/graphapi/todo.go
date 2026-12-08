@@ -75,6 +75,9 @@ func (c *Client) ListTodoLists(ctx context.Context, target string) ([]TodoList, 
 	if err != nil {
 		return nil, mailboxError("listing todo lists", target, todoGrantHint, err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing todo lists: %w", errNilResponse)
+	}
 
 	result := make([]TodoList, 0, len(resp.GetValue()))
 	for _, l := range resp.GetValue() {
@@ -164,6 +167,9 @@ func (c *Client) ListTodoTasks(ctx context.Context, target, listID string, top i
 	resp, err := c.targetUser(target).Todo().Lists().ByTodoTaskListId(listID).Tasks().Get(ctx, config)
 	if err != nil {
 		return nil, mailboxError("listing todo tasks", target, todoGrantHint, err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing todo tasks: %w", errNilResponse)
 	}
 
 	result := make([]TodoTask, 0, len(resp.GetValue()))
@@ -533,6 +539,9 @@ func (c *Client) ListChecklistItems(ctx context.Context, target, listID, taskID 
 	if err != nil {
 		return nil, mailboxError("listing checklist items", target, todoGrantHint, err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing checklist items: %w", errNilResponse)
+	}
 
 	result := make([]TodoChecklistItem, 0, len(resp.GetValue()))
 	for _, item := range resp.GetValue() {
@@ -687,6 +696,9 @@ func (c *Client) ListTodoAttachments(ctx context.Context, target, listID, taskID
 	if err != nil {
 		return nil, mailboxError("listing todo attachments", target, todoGrantHint, err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing todo attachments: %w", errNilResponse)
+	}
 
 	result := make([]TodoAttachment, 0, len(resp.GetValue()))
 	for _, a := range resp.GetValue() {
@@ -820,6 +832,9 @@ func (c *Client) ListLinkedResources(ctx context.Context, target, listID, taskID
 	resp, err := c.targetUser(target).Todo().Lists().ByTodoTaskListId(listID).Tasks().ByTodoTaskId(taskID).LinkedResources().Get(ctx, nil)
 	if err != nil {
 		return nil, mailboxError("listing linked resources", target, todoGrantHint, err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing linked resources: %w", errNilResponse)
 	}
 
 	result := make([]TodoLinkedResource, 0, len(resp.GetValue()))
