@@ -182,6 +182,14 @@ func RequestDeviceCode(ctx context.Context, clientID, tenantID string, scopes []
 	return &dcResp, nil
 }
 
+const maxTransientRetries = 5
+
+func isTransientStatus(statusCode int) bool {
+	return statusCode == http.StatusTooManyRequests ||
+		statusCode == http.StatusRequestTimeout ||
+		(statusCode >= 500 && statusCode <= 599)
+}
+
 // PollForToken polls the token endpoint until the user completes authentication,
 // the device code expires, or an unrecoverable error occurs.
 // expiresIn from the device code response caps the maximum polling duration.
@@ -214,6 +222,8 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 		data.Set("code_verifier", codeVerifier)
 	}
 
+	consecutiveErrors := 0
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -234,6 +244,13 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 			if ctx.Err() != nil {
 				return nil, pollStopped(ctx)
 			}
+			consecutiveErrors++
+			if consecutiveErrors <= maxTransientRetries {
+				if verbose {
+					fmt.Fprintf(os.Stderr, "[verbose] poll request failed (%d/%d): %v (retrying)\n", consecutiveErrors, maxTransientRetries, err)
+				}
+				continue
+			}
 			return nil, fmt.Errorf("polling for token: %w", err)
 		}
 
@@ -243,31 +260,49 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 			if ctx.Err() != nil {
 				return nil, pollStopped(ctx)
 			}
+			consecutiveErrors++
+			if consecutiveErrors <= maxTransientRetries {
+				if verbose {
+					fmt.Fprintf(os.Stderr, "[verbose] poll response read failed (%d/%d): %v (retrying)\n", consecutiveErrors, maxTransientRetries, err)
+				}
+				continue
+			}
 			return nil, fmt.Errorf("reading token response: %w", err)
 		}
 
 		// Check for pending/slow_down errors.
 		if resp.StatusCode != http.StatusOK {
 			var errResp ErrorResponse
-			if jsonErr := json.Unmarshal(body, &errResp); jsonErr == nil {
+			if jsonErr := json.Unmarshal(body, &errResp); jsonErr == nil && errResp.Error != "" {
 				if verbose {
 					fmt.Fprintf(os.Stderr, "[verbose] poll response: status=%d error=%s description=%s\n", resp.StatusCode, sanitizeStr(errResp.Error), sanitizeStr(errResp.ErrorDescription))
 				}
 				switch errResp.Error {
 				case "authorization_pending":
 					// User hasn't completed auth yet; keep polling.
+					consecutiveErrors = 0
 					continue
 				case "expired_token":
 					// RFC 8628 section 3.5: the device code has expired.
 					return nil, ErrDeviceCodeExpired
 				case "slow_down":
 					// Server asks us to slow down; increase interval.
+					consecutiveErrors = 0
 					interval += 5
 					if interval > 120 {
 						interval = 120
 					}
 					continue
 				default:
+					if isTransientStatus(resp.StatusCode) {
+						consecutiveErrors++
+						if consecutiveErrors <= maxTransientRetries {
+							if verbose {
+								fmt.Fprintf(os.Stderr, "[verbose] poll transient status %d (%d/%d), retrying\n", resp.StatusCode, consecutiveErrors, maxTransientRetries)
+							}
+							continue
+						}
+					}
 					// Conditional Access blocks on device code flow surface as
 					// access_denied or invalid_grant (e.g. AADSTS53003,
 					// AADSTS530003); the browser flow can satisfy them.
@@ -276,6 +311,15 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 						hint = " (if your organization blocks device code flow or requires a compliant device, retry with --browser)"
 					}
 					return nil, fmt.Errorf("token request failed: %s: %s%s", sanitizeStr(errResp.Error), sanitizeStr(errResp.ErrorDescription), hint)
+				}
+			}
+			if isTransientStatus(resp.StatusCode) {
+				consecutiveErrors++
+				if verbose {
+					fmt.Fprintf(os.Stderr, "[verbose] poll response: status=%d (%d/%d)\n", resp.StatusCode, consecutiveErrors, maxTransientRetries)
+				}
+				if consecutiveErrors <= maxTransientRetries {
+					continue
 				}
 			}
 			return nil, fmt.Errorf("token request failed with status %d", resp.StatusCode)
