@@ -373,8 +373,16 @@ func (c *Client) SendMessage(ctx context.Context, target string, opts *SendMessa
 	}
 
 	if len(opts.Attachments) > 0 {
-		var atts []models.Attachmentable
+		var totalAttachmentBytes int
+		atts := make([]models.Attachmentable, 0, len(opts.Attachments))
 		for _, a := range opts.Attachments {
+			if len(a.Content) >= MaxInlineAttachmentBytes {
+				return fmt.Errorf("attachment %q is %d bytes; inline attachments must be under 3 MB", a.Name, len(a.Content))
+			}
+			totalAttachmentBytes += len(a.Content)
+			if totalAttachmentBytes >= MaxInlineAttachmentBytes {
+				return fmt.Errorf("total attachment size is %d bytes; inline attachments must be under 3 MB", totalAttachmentBytes)
+			}
 			fileAtt := models.NewFileAttachment()
 			odataType := "#microsoft.graph.fileAttachment"
 			fileAtt.SetOdataType(&odataType)
