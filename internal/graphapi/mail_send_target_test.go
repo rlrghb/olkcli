@@ -38,3 +38,44 @@ func TestSendMessage_InvalidImportanceRejected(t *testing.T) {
 		t.Fatalf("want an importance error, got %v", err)
 	}
 }
+
+func TestSendMessage_OversizeAttachmentsRejected(t *testing.T) {
+	c := &Client{}
+
+	t.Run("single attachment at 3 MB limit", func(t *testing.T) {
+		err := c.SendMessage(context.Background(), "", &SendMessageOptions{
+			Subject: "s",
+			To:      []string{"someone@example.com"},
+			Attachments: []AttachmentInput{{
+				Name:        "large.bin",
+				ContentType: "application/octet-stream",
+				Content:     make([]byte, MaxInlineAttachmentBytes),
+			}},
+		})
+		if err == nil || !strings.Contains(err.Error(), "under 3 MB") {
+			t.Fatalf("want under 3 MB error, got %v", err)
+		}
+	})
+
+	t.Run("combined attachments at or over 3 MB limit", func(t *testing.T) {
+		err := c.SendMessage(context.Background(), "", &SendMessageOptions{
+			Subject: "s",
+			To:      []string{"someone@example.com"},
+			Attachments: []AttachmentInput{
+				{
+					Name:        "part1.bin",
+					ContentType: "application/octet-stream",
+					Content:     make([]byte, 2<<20),
+				},
+				{
+					Name:        "part2.bin",
+					ContentType: "application/octet-stream",
+					Content:     make([]byte, 2<<20),
+				},
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "under 3 MB") {
+			t.Fatalf("want under 3 MB error, got %v", err)
+		}
+	})
+}
