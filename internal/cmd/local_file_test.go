@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/rlrghb/olkcli/internal/graphapi"
 )
 
 func TestReadLocalFile(t *testing.T) {
@@ -45,7 +47,7 @@ func TestReadLocalFile(t *testing.T) {
 		"device":         "/dev/zero",
 		"pipe":           fifo,
 	} {
-		limit := int64(35 << 20)
+		limit := int64(graphapi.MaxInlineAttachmentBytes - 1)
 		if name == "over the limit" {
 			limit = 4
 		}
