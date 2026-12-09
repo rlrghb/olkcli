@@ -34,6 +34,9 @@ func (c *Client) ListDrafts(ctx context.Context, target string, top int32) ([]Dr
 	if err != nil {
 		return nil, fmt.Errorf("listing drafts: %w", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing drafts: %w", errNilResponse)
+	}
 
 	drafts := make([]DraftMessage, 0, len(resp.GetValue()))
 	for _, msg := range resp.GetValue() {
