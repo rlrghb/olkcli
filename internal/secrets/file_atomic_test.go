@@ -3,6 +3,7 @@ package secrets
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -613,4 +614,387 @@ func TestAtomicFileKeyringSweepWaitsForInitializingWriter(t *testing.T) {
 	if string(got.Data) != "persisted-token" {
 		t.Fatalf("stored data = %q, want %q", got.Data, "persisted-token")
 	}
+}
+
+func envWithTempDir(base []string, tmpDir string) []string {
+	out := make([]string, 0, len(base)+3)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "TMPDIR=") || strings.HasPrefix(kv, "TMP=") || strings.HasPrefix(kv, "TEMP=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "TMPDIR="+tmpDir, "TMP="+tmpDir, "TEMP="+tmpDir)
+}
+
+func writeReadyFile(path, content string) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func waitForReadyFile(t *testing.T, path string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			return string(data)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ReadFile(%q): %v", path, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for ready file %q", path)
+	return ""
+}
+
+func TestAtomicFileKeyringCrossProcessInitHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_CROSS_PROCESS_INIT_HELPER") != "1" {
+		return
+	}
+
+	dir := os.Getenv("OLK_TEST_KEYRING_DIR")
+	key := os.Getenv("OLK_TEST_KEY")
+	data := os.Getenv("OLK_TEST_DATA")
+	readyFile := os.Getenv("OLK_TEST_READY_FILE")
+
+	ring, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring: %v", err)
+	}
+	ring.beforeStageLock = func(tmpDir string) error {
+		f, createErr := os.OpenFile(filepath.Join(tmpDir, stagingLockName), os.O_RDWR|os.O_CREATE, 0o600)
+		if createErr != nil {
+			return createErr
+		}
+		if closeErr := f.Close(); closeErr != nil {
+			return closeErr
+		}
+		if err := writeReadyFile(readyFile, tmpDir); err != nil {
+			return err
+		}
+		_, _ = io.ReadAll(os.Stdin)
+		return nil
+	}
+	if err := ring.Set(keyring.Item{Key: key, Data: []byte(data)}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+}
+
+func TestAtomicFileKeyringCrossProcessRemoveHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_CROSS_PROCESS_REMOVE_HELPER") != "1" {
+		return
+	}
+
+	dir := os.Getenv("OLK_TEST_KEYRING_DIR")
+	key := os.Getenv("OLK_TEST_KEY")
+	wantNotExist := os.Getenv("OLK_TEST_WANT_NOT_EXIST") == "1"
+
+	ring, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring: %v", err)
+	}
+	err = ring.Remove(key)
+	if wantNotExist {
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Remove = %v, want os.ErrNotExist", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+}
+
+func TestAtomicFileKeyringCrossProcessDifferentTempDirs(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "keyring")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	tmpA := t.TempDir()
+	tmpB := t.TempDir()
+
+	t.Setenv("TMPDIR", tmpA)
+	t.Setenv("TMP", tmpA)
+	t.Setenv("TEMP", tmpA)
+	lockA := stagingCoordinatorLockPath(dir)
+
+	t.Setenv("TMPDIR", tmpB)
+	t.Setenv("TMP", tmpB)
+	t.Setenv("TEMP", tmpB)
+	lockB := stagingCoordinatorLockPath(dir)
+
+	if lockA != lockB {
+		t.Fatalf("coordinator lock path differed across temp dirs: %q vs %q", lockA, lockB)
+	}
+
+	key := TokenKey("someone@example.com")
+	otherKey := TokenKey("other@example.com")
+	readyFile := filepath.Join(t.TempDir(), "ready")
+
+	writerCmd := exec.Command(os.Args[0], "-test.run=^TestAtomicFileKeyringCrossProcessInitHelper$")
+	writerCmd.Env = append(envWithTempDir(os.Environ(), tmpA),
+		"GO_WANT_CROSS_PROCESS_INIT_HELPER=1",
+		"OLK_TEST_KEYRING_DIR="+dir,
+		"OLK_TEST_KEY="+key,
+		"OLK_TEST_DATA=persisted-token",
+		"OLK_TEST_READY_FILE="+readyFile,
+	)
+	writerStdin, err := writerCmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("writer StdinPipe: %v", err)
+	}
+	if err := writerCmd.Start(); err != nil {
+		t.Fatalf("writer Start: %v", err)
+	}
+	writerDone := make(chan error, 1)
+	go func() {
+		writerDone <- writerCmd.Wait()
+	}()
+
+	tmpDir := waitForReadyFile(t, readyFile)
+
+	sweeperCmd := exec.Command(os.Args[0], "-test.run=^TestAtomicFileKeyringCrossProcessRemoveHelper$")
+	sweeperCmd.Env = append(envWithTempDir(os.Environ(), tmpB),
+		"GO_WANT_CROSS_PROCESS_REMOVE_HELPER=1",
+		"OLK_TEST_KEYRING_DIR="+dir,
+		"OLK_TEST_KEY="+otherKey,
+		"OLK_TEST_WANT_NOT_EXIST=1",
+	)
+	if err := sweeperCmd.Start(); err != nil {
+		_ = writerStdin.Close()
+		t.Fatalf("sweeper Start: %v", err)
+	}
+	sweeperDone := make(chan error, 1)
+	go func() {
+		sweeperDone <- sweeperCmd.Wait()
+	}()
+
+	select {
+	case err := <-sweeperDone:
+		_ = writerStdin.Close()
+		t.Fatalf("sweeper finished before writer released coordinator lock (err=%v)", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if _, err := os.Stat(tmpDir); err != nil {
+		_ = writerStdin.Close()
+		t.Fatalf("staging dir %q removed while writer was initializing: %v", tmpDir, err)
+	}
+
+	if err := writerStdin.Close(); err != nil {
+		t.Fatalf("close writerStdin: %v", err)
+	}
+	if err := <-writerDone; err != nil {
+		t.Fatalf("writer failed: %v", err)
+	}
+	if err := <-sweeperDone; err != nil {
+		t.Fatalf("sweeper failed: %v", err)
+	}
+
+	ring, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring: %v", err)
+	}
+	got, err := ring.Get(key)
+	if err != nil {
+		t.Fatalf("Get after cross-process write/sweep: %v", err)
+	}
+	if string(got.Data) != "persisted-token" {
+		t.Fatalf("stored data = %q, want %q", got.Data, "persisted-token")
+	}
+}
+
+func TestAtomicFileKeyringStagedCrashHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_STAGED_CRASH_HELPER") != "1" {
+		return
+	}
+
+	dir := os.Getenv("OLK_TEST_KEYRING_DIR")
+	key := os.Getenv("OLK_TEST_KEY")
+	data := os.Getenv("OLK_TEST_DATA")
+	readyFile := os.Getenv("OLK_TEST_READY_FILE")
+	crash := os.Getenv("OLK_TEST_CRASH") == "1"
+
+	ring, err := newAtomicFileKeyring(&keyring.Config{
+		FileDir:          dir,
+		FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+	})
+	if err != nil {
+		t.Fatalf("newAtomicFileKeyring: %v", err)
+	}
+	ring.beforeCommit = func(string) error {
+		if err := writeReadyFile(readyFile, "staged"); err != nil {
+			return err
+		}
+		_, _ = io.ReadAll(os.Stdin)
+		if crash {
+			os.Exit(1)
+		}
+		return nil
+	}
+	if err := ring.Set(keyring.Item{Key: key, Data: []byte(data)}); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+}
+
+func TestAtomicFileKeyringRemoveCoordinatesWithInFlightWrite(t *testing.T) {
+	t.Run("writer crashes after staging", func(t *testing.T) {
+		dir := t.TempDir()
+		key := TokenKey("someone@example.com")
+
+		ring, err := newAtomicFileKeyring(&keyring.Config{
+			FileDir:          dir,
+			FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+		})
+		if err != nil {
+			t.Fatalf("newAtomicFileKeyring: %v", err)
+		}
+		if err := ring.Set(keyring.Item{Key: key, Data: []byte("initial-token")}); err != nil {
+			t.Fatalf("initial Set: %v", err)
+		}
+
+		readyFile := filepath.Join(t.TempDir(), "ready")
+		writerCmd := exec.Command(os.Args[0], "-test.run=^TestAtomicFileKeyringStagedCrashHelper$")
+		writerCmd.Env = append(os.Environ(),
+			"GO_WANT_STAGED_CRASH_HELPER=1",
+			"OLK_TEST_KEYRING_DIR="+dir,
+			"OLK_TEST_KEY="+key,
+			"OLK_TEST_DATA=staged-token",
+			"OLK_TEST_READY_FILE="+readyFile,
+			"OLK_TEST_CRASH=1",
+		)
+		writerStdin, err := writerCmd.StdinPipe()
+		if err != nil {
+			t.Fatalf("writer StdinPipe: %v", err)
+		}
+		if err := writerCmd.Start(); err != nil {
+			t.Fatalf("writer Start: %v", err)
+		}
+		writerDone := make(chan error, 1)
+		go func() {
+			writerDone <- writerCmd.Wait()
+		}()
+
+		waitForReadyFile(t, readyFile)
+
+		removeDone := make(chan error, 1)
+		go func() {
+			removeDone <- ring.Remove(key)
+		}()
+
+		select {
+		case err := <-removeDone:
+			_ = writerStdin.Close()
+			t.Fatalf("Remove returned while write was in flight (err=%v)", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		if err := writerStdin.Close(); err != nil {
+			t.Fatalf("close writerStdin: %v", err)
+		}
+		if err := <-writerDone; err == nil {
+			t.Fatal("crash helper exited with code 0, want non-zero")
+		}
+		if err := <-removeDone; err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+
+		if got := countStagingDirs(t, dir); got != 0 {
+			t.Fatalf("staging dirs after Remove = %d, want 0", got)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("dir entries after Remove = %d, want 0", len(entries))
+		}
+		if _, err := ring.Get(key); !errors.Is(err, keyring.ErrKeyNotFound) {
+			t.Fatalf("Get after Remove = %v, want ErrKeyNotFound", err)
+		}
+	})
+
+	t.Run("writer commits before logout finishes", func(t *testing.T) {
+		dir := t.TempDir()
+		key := TokenKey("someone@example.com")
+
+		ring, err := newAtomicFileKeyring(&keyring.Config{
+			FileDir:          dir,
+			FilePasswordFunc: keyring.FixedStringPrompt("secret"),
+		})
+		if err != nil {
+			t.Fatalf("newAtomicFileKeyring: %v", err)
+		}
+
+		readyFile := filepath.Join(t.TempDir(), "ready")
+		writerCmd := exec.Command(os.Args[0], "-test.run=^TestAtomicFileKeyringStagedCrashHelper$")
+		writerCmd.Env = append(os.Environ(),
+			"GO_WANT_STAGED_CRASH_HELPER=1",
+			"OLK_TEST_KEYRING_DIR="+dir,
+			"OLK_TEST_KEY="+key,
+			"OLK_TEST_DATA=new-token",
+			"OLK_TEST_READY_FILE="+readyFile,
+			"OLK_TEST_CRASH=0",
+		)
+		writerStdin, err := writerCmd.StdinPipe()
+		if err != nil {
+			t.Fatalf("writer StdinPipe: %v", err)
+		}
+		if err := writerCmd.Start(); err != nil {
+			t.Fatalf("writer Start: %v", err)
+		}
+		writerDone := make(chan error, 1)
+		go func() {
+			writerDone <- writerCmd.Wait()
+		}()
+
+		waitForReadyFile(t, readyFile)
+
+		removeDone := make(chan error, 1)
+		go func() {
+			removeDone <- ring.Remove(key)
+		}()
+
+		select {
+		case err := <-removeDone:
+			_ = writerStdin.Close()
+			t.Fatalf("Remove returned while write was in flight (err=%v)", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		if err := writerStdin.Close(); err != nil {
+			t.Fatalf("close writerStdin: %v", err)
+		}
+		if err := <-writerDone; err != nil {
+			t.Fatalf("writer failed: %v", err)
+		}
+		if err := <-removeDone; err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("dir entries after Remove = %d, want 0", len(entries))
+		}
+		if _, err := ring.Get(key); !errors.Is(err, keyring.ErrKeyNotFound) {
+			t.Fatalf("Get after Remove = %v, want ErrKeyNotFound", err)
+		}
+	})
 }
