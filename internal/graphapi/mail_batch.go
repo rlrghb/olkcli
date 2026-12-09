@@ -16,8 +16,8 @@ const maxBatchMessages = 20
 
 // GetMessagesBatch fetches several messages in a single Graph $batch round-trip
 // (up to maxBatchMessages), instead of one request each. When preference is
-// MessageBodyDefault, item-level not-found / no-access failures (non-401/429
-// 4xx) are omitted from the result; throttling (429), 5xx server errors,
+// MessageBodyDefault, item-level not-found / no-access failures (non-401/408/429
+// 4xx) are omitted from the result; request timeouts (408), throttling (429), 5xx server errors,
 // missing step statuses, and decode failures fail the whole call so they are
 // never mistaken for missing messages.
 func (c *Client) GetMessagesBatch(ctx context.Context, target string, ids []string, preference MessageBodyPreference) ([]MailMessage, error) {
@@ -86,6 +86,9 @@ func (c *Client) GetMessagesBatch(ctx context.Context, target string, ids []stri
 		}
 		if status >= http.StatusInternalServerError {
 			return nil, fmt.Errorf("batch message %q failed with server error (HTTP %d)", msgID, status)
+		}
+		if status == http.StatusRequestTimeout {
+			return nil, fmt.Errorf("batch message %q timed out (HTTP %d)", msgID, status)
 		}
 		if status == http.StatusUnauthorized {
 			return nil, fmt.Errorf("batch message %q unauthorized (HTTP %d)", msgID, status)

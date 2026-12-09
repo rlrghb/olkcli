@@ -145,6 +145,32 @@ func TestGetMessagesBatch_FailsOnMissingStepResponse(t *testing.T) {
 	}
 }
 
+func TestGetMessagesBatch_FailsOnTimeoutStep(t *testing.T) {
+	client := testGraphClient(t, func(req *http.Request) *http.Response {
+		stepIDs := decodeBatchRequestIDs(t, req)
+		if len(stepIDs) != 2 {
+			t.Fatalf("batch request count = %d, want 2", len(stepIDs))
+		}
+		return graphJSONResponse(req, fmt.Sprintf(`{"responses":[
+			{"id":%q,"status":200,"headers":{"Content-Type":"application/json"},"body":{"id":"one","subject":"First"}},
+			{"id":%q,"status":408,"headers":{"Content-Type":"application/json"},"body":{"error":{"code":"RequestTimeout","message":"Request timed out"}}}
+		]}`, stepIDs[0], stepIDs[1]))
+	})
+
+	messages, err := client.GetMessagesBatch(context.Background(), "", []string{"one", "two"}, MessageBodyDefault)
+	if err == nil {
+		t.Fatalf("GetMessagesBatch() error = nil, want 408 timeout failure")
+	}
+	for _, want := range []string{"two", "timed out", "408"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("GetMessagesBatch() error = %q, want substring %q", err.Error(), want)
+		}
+	}
+	if messages != nil {
+		t.Errorf("GetMessagesBatch() messages = %#v, want nil on 408 step", messages)
+	}
+}
+
 func TestGetMessagesBatch_FailsOnUnauthorizedStep(t *testing.T) {
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
