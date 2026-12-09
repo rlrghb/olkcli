@@ -229,6 +229,9 @@ func (c *Client) ListDrives(ctx context.Context) ([]DriveInfo, error) {
 	if err != nil {
 		return nil, scopeUpgradeError("listing drives", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing drives: %w", errNilResponse)
+	}
 	result := make([]DriveInfo, 0, len(resp.GetValue()))
 	for _, d := range resp.GetValue() {
 		result = append(result, convertDrive(d))
@@ -276,6 +279,9 @@ func (c *Client) ListDriveChildren(ctx context.Context, driveID, itemID string, 
 	if err != nil {
 		return nil, scopeUpgradeError("listing folder contents", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing folder contents: %w", errNilResponse)
+	}
 	result := make([]DriveItem, 0, len(resp.GetValue()))
 	for _, d := range resp.GetValue() {
 		result = append(result, convertDriveItem(d))
@@ -305,6 +311,9 @@ func (c *Client) ListDriveChildrenByPath(ctx context.Context, driveID, path stri
 	resp, err := builder.Get(ctx, nil)
 	if err != nil {
 		return nil, scopeUpgradeError("listing folder contents", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing folder contents: %w", errNilResponse)
 	}
 	result := make([]DriveItem, 0, len(resp.GetValue()))
 	for _, d := range resp.GetValue() {
@@ -348,6 +357,9 @@ func (c *Client) SearchDrive(ctx context.Context, driveID, query string, top int
 	if err != nil {
 		return nil, scopeUpgradeError("searching drive", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("searching drive: %w", errNilResponse)
+	}
 	result := make([]DriveItem, 0, len(resp.GetValue()))
 	for _, d := range resp.GetValue() {
 		result = append(result, convertDriveItem(d))
@@ -368,6 +380,9 @@ func (c *Client) RecentDriveItems(ctx context.Context, driveID string) ([]DriveI
 	if err != nil {
 		return nil, scopeUpgradeError("getting recent items", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("getting recent items: %w", errNilResponse)
+	}
 	result := make([]DriveItem, 0, len(resp.GetValue()))
 	for _, d := range resp.GetValue() {
 		result = append(result, convertDriveItem(d))
@@ -383,6 +398,9 @@ func (c *Client) SharedWithMeItems(ctx context.Context, driveID string) ([]Drive
 	resp, err := c.inner.Drives().ByDriveId(driveID).SharedWithMe().Get(ctx, nil)
 	if err != nil {
 		return nil, scopeUpgradeError("getting shared items", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("getting shared items: %w", errNilResponse)
 	}
 	result := make([]DriveItem, 0, len(resp.GetValue()))
 	for _, d := range resp.GetValue() {
@@ -635,6 +653,9 @@ func (c *Client) ListDriveItemVersions(ctx context.Context, driveID, itemID stri
 	resp, err := c.inner.Drives().ByDriveId(driveID).Items().ByDriveItemId(itemID).Versions().Get(ctx, nil)
 	if err != nil {
 		return nil, scopeUpgradeError("listing versions", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing versions: %w", errNilResponse)
 	}
 	result := make([]DriveItemVersion, 0, len(resp.GetValue()))
 	for _, v := range resp.GetValue() {
