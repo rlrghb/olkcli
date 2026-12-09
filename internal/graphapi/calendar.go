@@ -168,6 +168,9 @@ func (c *Client) ListEvents(ctx context.Context, target string, startTime, endTi
 		if err != nil {
 			return nil, fmt.Errorf("listing events: %w", err)
 		}
+		if resp == nil {
+			return nil, fmt.Errorf("listing events: %w", errNilResponse)
+		}
 		if err := contract.verify(); err != nil {
 			return nil, fmt.Errorf("listing events: %w", err)
 		}
@@ -189,6 +192,9 @@ func (c *Client) ListEvents(ctx context.Context, target string, startTime, endTi
 	resp, err := c.targetUser(target).CalendarView().Get(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("listing events: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing events: %w", errNilResponse)
 	}
 	if err := contract.verify(); err != nil {
 		return nil, fmt.Errorf("listing events: %w", err)
@@ -608,6 +614,9 @@ func (c *Client) ListCalendars(ctx context.Context, target string) ([]CalendarIn
 	resp, err := c.targetUser(target).Calendars().Get(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("listing calendars: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing calendars: %w", errNilResponse)
 	}
 
 	calendars := make([]CalendarInfo, 0, len(resp.GetValue()))
