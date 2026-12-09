@@ -63,6 +63,9 @@ type deltaLinker interface {
 // deltaPageFrom picks the continuation token: a deltaLink means caught up, a
 // nextLink means more pages remain now.
 func deltaPageFrom(r deltaLinker) DeltaPage {
+	if r == nil {
+		return DeltaPage{Complete: true}
+	}
 	if dl := r.GetOdataDeltaLink(); dl != nil && *dl != "" {
 		return DeltaPage{Token: *dl, Complete: true}
 	}
@@ -124,6 +127,9 @@ func (c *Client) DeltaMessages(ctx context.Context, target, folderID, token stri
 	if err != nil {
 		return nil, DeltaPage{}, err
 	}
+	if resp == nil {
+		return nil, DeltaPage{}, fmt.Errorf("delta messages: %w", errNilResponse)
+	}
 	items := make([]MailDelta, 0, len(resp.GetValue()))
 	for _, m := range resp.GetValue() {
 		items = append(items, MailDelta{MailMessage: convertMessage(m), Removed: isRemoved(m.GetAdditionalData())})
@@ -155,6 +161,9 @@ func (c *Client) DeltaCalendarView(ctx context.Context, target, token string, st
 	if err != nil {
 		return nil, DeltaPage{}, err
 	}
+	if resp == nil {
+		return nil, DeltaPage{}, fmt.Errorf("delta calendar view: %w", errNilResponse)
+	}
 	items := make([]CalendarDelta, 0, len(resp.GetValue()))
 	for _, e := range resp.GetValue() {
 		items = append(items, CalendarDelta{CalendarEvent: convertEvent(e), Removed: isRemoved(e.GetAdditionalData())})
@@ -183,6 +192,9 @@ func (c *Client) DeltaContacts(ctx context.Context, target, token string, top in
 	}
 	if err != nil {
 		return nil, DeltaPage{}, err
+	}
+	if resp == nil {
+		return nil, DeltaPage{}, fmt.Errorf("delta contacts: %w", errNilResponse)
 	}
 	items := make([]ContactDelta, 0, len(resp.GetValue()))
 	for _, ct := range resp.GetValue() {

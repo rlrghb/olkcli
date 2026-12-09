@@ -55,6 +55,9 @@ func (c *Client) GetSchedule(ctx context.Context, emails []string, start, end ti
 	if err != nil {
 		return nil, fmt.Errorf("getting schedule: %w", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("getting schedule: %w", errNilResponse)
+	}
 
 	result := make([]ScheduleInfo, 0, len(resp.GetValue()))
 	for _, si := range resp.GetValue() {

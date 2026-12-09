@@ -29,6 +29,9 @@ func (c *Client) ListMailRules(ctx context.Context, target string) ([]MailRule, 
 	if err != nil {
 		return nil, settingsError("listing mail rules", target, err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing mail rules: %w", errNilResponse)
+	}
 
 	rules := make([]MailRule, 0, len(resp.GetValue()))
 	for _, r := range resp.GetValue() {
