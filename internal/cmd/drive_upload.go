@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -27,7 +28,7 @@ const (
 	uploadChunkSize = 10 * 1024 * 1024
 	// maxChunkRetries is the maximum number of retry/resume attempts per chunk.
 	maxChunkRetries = 4
-	// maxRetryBackoff caps exponential backoff and Retry-After delays.
+	// maxRetryBackoff caps exponential backoff delays.
 	maxRetryBackoff = 60 * time.Second
 )
 
@@ -240,9 +241,19 @@ func isRetryableStatus(code int) bool {
 }
 
 func retryDelay(attempt int, retryAfter string) time.Duration {
-	if retryAfter != "" {
-		if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
-			return min(time.Duration(secs)*time.Second, maxRetryBackoff)
+	if trimmed := strings.TrimSpace(retryAfter); trimmed != "" {
+		if secs, err := strconv.ParseInt(trimmed, 10, 64); err == nil && secs >= 0 {
+			const maxSecs = int64(math.MaxInt64 / time.Second)
+			if secs > maxSecs {
+				return time.Duration(math.MaxInt64)
+			}
+			return time.Duration(secs) * time.Second
+		}
+		if t, err := http.ParseTime(trimmed); err == nil {
+			if d := time.Until(t); d > 0 {
+				return d
+			}
+			return 0
 		}
 	}
 	if attempt < 1 {

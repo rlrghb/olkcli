@@ -176,11 +176,41 @@ func (r *RunContext) bodyOrStdin(body string) (string, error) {
 	if stat.Mode()&os.ModeCharDevice != 0 {
 		return "", nil
 	}
-	data, err := io.ReadAll(io.LimitReader(os.Stdin, 4<<20)) // 4 MB limit
-	if err != nil {
+	ctx := r.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("reading stdin: %w", err)
 	}
-	return strings.TrimSpace(string(data)), nil
+
+	stop := context.AfterFunc(ctx, func() {
+		_ = os.Stdin.SetReadDeadline(time.Now())
+	})
+	defer stop()
+
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan readResult, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 4<<20)) // 4 MB limit
+		ch <- readResult{data: data, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return "", fmt.Errorf("reading stdin: %w", ctx.Err())
+	case res := <-ch:
+		if res.err != nil {
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("reading stdin: %w", ctx.Err())
+			}
+			return "", fmt.Errorf("reading stdin: %w", res.err)
+		}
+		return strings.TrimSpace(string(res.data)), nil
+	}
 }
 
 // Store returns the keyring store, initializing if needed

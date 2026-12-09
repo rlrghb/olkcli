@@ -326,3 +326,67 @@ func TestUploadChunks_CancelledDuringTransfer(t *testing.T) {
 		t.Errorf("calls = %d, want 1 (should not retry after cancellation)", calls)
 	}
 }
+
+func TestRetryDelay(t *testing.T) {
+	prevDelay := chunkRetryBaseDelay
+	chunkRetryBaseDelay = time.Second
+	t.Cleanup(func() { chunkRetryBaseDelay = prevDelay })
+
+	if got := retryDelay(1, "300"); got != 300*time.Second {
+		t.Errorf("retryDelay(1, \"300\") = %v, want 300s", got)
+	}
+	if got := retryDelay(1, " 120 "); got != 120*time.Second {
+		t.Errorf("retryDelay(1, \" 120 \") = %v, want 120s", got)
+	}
+	if got := retryDelay(1, "0"); got != 0 {
+		t.Errorf("retryDelay(1, \"0\") = %v, want 0", got)
+	}
+	if got := retryDelay(2, "-5"); got != 2*time.Second {
+		t.Errorf("retryDelay(2, \"-5\") = %v, want 2s backoff", got)
+	}
+
+	future := time.Now().Add(2 * time.Minute).UTC().Format(http.TimeFormat)
+	if got := retryDelay(1, future); got < 115*time.Second || got > 121*time.Second {
+		t.Errorf("retryDelay(1, %q) = %v, want ~120s", future, got)
+	}
+
+	past := time.Now().Add(-time.Minute).UTC().Format(http.TimeFormat)
+	if got := retryDelay(1, past); got != 0 {
+		t.Errorf("retryDelay(1, %q) = %v, want 0", past, got)
+	}
+
+	if got := retryDelay(3, "not-a-date"); got != 4*time.Second {
+		t.Errorf("retryDelay(3, \"not-a-date\") = %v, want 4s backoff", got)
+	}
+	if got := retryDelay(10, ""); got != maxRetryBackoff {
+		t.Errorf("retryDelay(10, \"\") = %v, want %v", got, maxRetryBackoff)
+	}
+}
+
+func TestUploadChunks_RetryAfterRespectsContextDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+
+	data := []byte("0123456789abcdefghij")
+	calls := 0
+	tr := transportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		resp := statusResponse(r, http.StatusTooManyRequests)
+		resp.Header.Set("Retry-After", "300")
+		return resp, nil
+	})
+
+	start := time.Now()
+	err := uploadChunks(ctx, &http.Client{Transport: tr}, uploadURL, bytes.NewReader(data), int64(len(data)))
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("uploadChunks err = %v, want context.DeadlineExceeded", err)
+	}
+	if calls != 1 {
+		t.Errorf("calls = %d, want 1", calls)
+	}
+	if elapsed > time.Second {
+		t.Errorf("uploadChunks took %v, expected abort at context deadline", elapsed)
+	}
+}
