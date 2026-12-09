@@ -18,7 +18,7 @@ type MailSendCmd struct {
 	CC          []string `help:"CC recipients"`
 	BCC         []string `help:"BCC recipients"`
 	HTML        bool     `help:"Send body as HTML"`
-	Attach      []string `help:"File paths to attach (total under 3 MB)" type:"path"`
+	Attach      []string `help:"File paths to attach (sendMail request under 4 MB encoded)" type:"path"`
 	Importance  string   `help:"Message importance: low|normal|high" enum:",low,normal,high" default:""`
 	ReadReceipt bool     `help:"Request a read receipt"`
 }
@@ -84,12 +84,12 @@ func (c *MailSendCmd) Run(ctx *RunContext) error {
 		attachments = make([]graphapi.AttachmentInput, 0, len(c.Attach))
 		var totalSize int64
 		for _, path := range c.Attach {
-			// Graph's sendMail endpoint takes inline attachments, which must stay
-			// strictly under 3 MB total (MaxInlineAttachmentBytes).
+			// Bound the file read before serializing the full sendMail payload;
+			// anything >= 3 MB raw already expands past Graph's 4 MB request limit.
 			remaining := int64(graphapi.MaxInlineAttachmentBytes) - 1 - totalSize
 			data, err := readLocalFile(path, remaining)
 			if err != nil {
-				return fmt.Errorf("attachment %q (attachments must be under 3 MB total): %w", path, err)
+				return fmt.Errorf("attachment %q (attachments must be under 3 MB raw and 4 MB encoded with message): %w", path, err)
 			}
 
 			totalSize += int64(len(data))
@@ -103,6 +103,21 @@ func (c *MailSendCmd) Run(ctx *RunContext) error {
 				Content:     data,
 			})
 		}
+	}
+
+	opts := &graphapi.SendMessageOptions{
+		Subject:     c.Subject,
+		Body:        body,
+		To:          c.To,
+		CC:          c.CC,
+		BCC:         c.BCC,
+		IsHTML:      c.HTML,
+		Attachments: attachments,
+		Importance:  c.Importance,
+		ReadReceipt: c.ReadReceipt,
+	}
+	if err := client.ValidateSendMessage(opts); err != nil {
+		return err
 	}
 
 	if ctx.Flags.DryRun {
@@ -120,17 +135,7 @@ func (c *MailSendCmd) Run(ctx *RunContext) error {
 		return nil
 	}
 
-	err = client.SendMessage(ctx.Ctx, target, &graphapi.SendMessageOptions{
-		Subject:     c.Subject,
-		Body:        body,
-		To:          c.To,
-		CC:          c.CC,
-		BCC:         c.BCC,
-		IsHTML:      c.HTML,
-		Attachments: attachments,
-		Importance:  c.Importance,
-		ReadReceipt: c.ReadReceipt,
-	})
+	err = client.SendMessage(ctx.Ctx, target, opts)
 	if err != nil {
 		return err
 	}

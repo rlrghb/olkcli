@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -57,19 +58,53 @@ func TestMailSendRejectsOversizeAttachments(t *testing.T) {
 		}
 	})
 
-	t.Run("file just under 3 MB is accepted in dry-run", func(t *testing.T) {
-		okFile := createSparseTestFile(t, dir, "ok.bin", graphapi.MaxInlineAttachmentBytes-1)
-		out, calls, err := runMailCommand(t, []string{"mail", "send"},
-			[]string{"--to", "a@example.com", "--subject", "s", "--body", "b", "--attach", okFile, "--dry-run"},
+	t.Run("file at 3 MB minus 1 byte is rejected due to base64 and message overhead", func(t *testing.T) {
+		overEncoded := createSparseTestFile(t, dir, "almost-3mb.bin", graphapi.MaxInlineAttachmentBytes-1)
+		for _, extra := range [][]string{nil, {"--dry-run"}} {
+			args := append([]string{"--to", "a@example.com", "--subject", "s", "--body", "b", "--attach", overEncoded}, extra...)
+			_, calls, err := runMailCommand(t, []string{"mail", "send"}, args,
+				func(req *http.Request) *http.Response {
+					t.Fatal("unexpected Graph request")
+					return nil
+				})
+			if err == nil || !strings.Contains(err.Error(), "under 4 MB") || calls != 0 {
+				t.Fatalf("args=%v: err = %v, calls = %d; want under-4-MB error and 0 calls", extra, err, calls)
+			}
+		}
+	})
+
+	t.Run("attachment plus large body exceeding 4 MB encoded is rejected", func(t *testing.T) {
+		att := createSparseTestFile(t, dir, "2.5mb.bin", (2<<20)+(512<<10))
+		largeBody := strings.Repeat("x", 1<<20)
+		_, calls, err := runMailCommand(t, []string{"mail", "send"},
+			[]string{"--to", "a@example.com", "--subject", "s", "--body", largeBody, "--attach", att},
 			func(req *http.Request) *http.Response {
 				t.Fatal("unexpected Graph request")
 				return nil
 			})
-		if err != nil || calls != 0 {
-			t.Fatalf("err = %v, calls = %d", err, calls)
+		if err == nil || !strings.Contains(err.Error(), "under 4 MB") || calls != 0 {
+			t.Fatalf("err = %v, calls = %d; want under-4-MB error and 0 calls", err, calls)
 		}
-		if !strings.Contains(out, "Attachments: 1 file(s)") {
-			t.Fatalf("unexpected dry-run output: %s", out)
+	})
+
+	t.Run("serialized request near 4 MB limit is sent", func(t *testing.T) {
+		okFile := createSparseTestFile(t, dir, "ok.bin", (3<<20)-1024)
+		var serializedLen int
+		_, calls, err := runMailCommand(t, []string{"mail", "send"},
+			[]string{"--to", "a@example.com", "--subject", "s", "--body", "b", "--attach", okFile},
+			func(req *http.Request) *http.Response {
+				bodyBytes, readErr := io.ReadAll(req.Body)
+				if readErr != nil {
+					t.Fatalf("reading request body: %v", readErr)
+				}
+				serializedLen = len(bodyBytes)
+				return graphJSONResponse(req, `{}`)
+			})
+		if err != nil || calls != 1 {
+			t.Fatalf("err = %v, calls = %d; want nil error and 1 call", err, calls)
+		}
+		if serializedLen >= graphapi.MaxSendMailRequestBytes || serializedLen <= (4<<20)-4096 {
+			t.Fatalf("serialized sendMail request length = %d, want near but under %d", serializedLen, graphapi.MaxSendMailRequestBytes)
 		}
 	})
 }
