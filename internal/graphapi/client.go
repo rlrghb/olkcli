@@ -51,6 +51,8 @@ var (
 	ErrNoSend  = errors.New("refused: sending is disabled (--no-send / OLK_NO_SEND)")
 )
 
+var errNilResponse = errors.New("graph returned no response")
+
 // ensureWritable returns ErrNoWrite when the no-write guard is active. Call it
 // at the top of every method that mutates server state.
 func (c *Client) ensureWritable() error {
