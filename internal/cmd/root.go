@@ -169,7 +169,8 @@ func (r *RunContext) bodyOrStdin(body string) (string, error) {
 	if r.stdinIsProtocol {
 		return "", fmt.Errorf("body is required")
 	}
-	stat, err := os.Stdin.Stat()
+	stdin := os.Stdin
+	stat, err := stdin.Stat()
 	if err != nil {
 		return "", fmt.Errorf("checking stdin for a body: %w", err)
 	}
@@ -185,7 +186,7 @@ func (r *RunContext) bodyOrStdin(body string) (string, error) {
 	}
 
 	stop := context.AfterFunc(ctx, func() {
-		_ = os.Stdin.SetReadDeadline(time.Now())
+		_ = stdin.SetReadDeadline(time.Now())
 	})
 	defer stop()
 
@@ -195,7 +196,7 @@ func (r *RunContext) bodyOrStdin(body string) (string, error) {
 	}
 	ch := make(chan readResult, 1)
 	go func() {
-		data, err := io.ReadAll(io.LimitReader(os.Stdin, 4<<20)) // 4 MB limit
+		data, err := io.ReadAll(io.LimitReader(stdin, 4<<20)) // 4 MB limit
 		ch <- readResult{data: data, err: err}
 	}()
 
