@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
+	absauth "github.com/microsoft/kiota-abstractions-go/authentication"
+	"github.com/microsoft/kiota-abstractions-go/serialization"
+	msgraphsdk "github.com/microsoftgraph/msgraph-sdk-go"
 	"github.com/microsoftgraph/msgraph-sdk-go/models"
 	"github.com/microsoftgraph/msgraph-sdk-go/users"
 )
@@ -37,6 +41,11 @@ var safeEmailPattern = regexp.MustCompile(`^[a-zA-Z0-9._%+\-'#]+@[a-zA-Z0-9.\-]+
 // maxAttachmentBytes is the hard limit for attachment downloads (50 MB).
 // Applied in the API layer so oversized content is rejected before reaching callers.
 const maxAttachmentBytes = 50 << 20
+
+// MaxSendMailRequestBytes is Microsoft Graph's ~4 MB limit on the serialized
+// JSON sendMail request body (4 MiB), including base64-encoded attachments
+// and message/JSON overhead.
+const MaxSendMailRequestBytes = 4 << 20
 
 // allowedSelectFields is the set of valid $select field names for messages.
 var allowedSelectFields = map[string]bool{
@@ -325,12 +334,16 @@ type SendMessageOptions struct {
 // Before this took a target, a send with --mailbox set silently went out from
 // the caller's own address and still reported success, which is the failure
 // mode this signature exists to prevent.
-func (c *Client) SendMessage(ctx context.Context, target string, opts *SendMessageOptions) error {
-	if err := c.ensureMaySend(); err != nil {
-		return err
-	}
+// ValidateSendMessage builds and serializes the Graph sendMail request body
+// and verifies it fits under MaxSendMailRequestBytes (4 MB).
+func (c *Client) ValidateSendMessage(opts *SendMessageOptions) error {
+	_, err := c.buildAndValidateSendMailBody(opts)
+	return err
+}
+
+func (c *Client) buildAndValidateSendMailBody(opts *SendMessageOptions) (users.ItemSendMailPostRequestBodyable, error) {
 	if opts == nil {
-		return fmt.Errorf("send options are required")
+		return nil, fmt.Errorf("send options are required")
 	}
 	subject, body := opts.Subject, opts.Body
 	msg := models.NewMessage()
@@ -354,20 +367,20 @@ func (c *Client) SendMessage(ctx context.Context, target string, opts *SendMessa
 
 	toR, err := makeRecipients(opts.To)
 	if err != nil {
-		return fmt.Errorf("invalid to recipient: %w", err)
+		return nil, fmt.Errorf("invalid to recipient: %w", err)
 	}
 	msg.SetToRecipients(toR)
 	if len(opts.CC) > 0 {
 		ccR, err := makeRecipients(opts.CC)
 		if err != nil {
-			return fmt.Errorf("invalid cc recipient: %w", err)
+			return nil, fmt.Errorf("invalid cc recipient: %w", err)
 		}
 		msg.SetCcRecipients(ccR)
 	}
 	if len(opts.BCC) > 0 {
 		bccR, err := makeRecipients(opts.BCC)
 		if err != nil {
-			return fmt.Errorf("invalid bcc recipient: %w", err)
+			return nil, fmt.Errorf("invalid bcc recipient: %w", err)
 		}
 		msg.SetBccRecipients(bccR)
 	}
@@ -377,11 +390,11 @@ func (c *Client) SendMessage(ctx context.Context, target string, opts *SendMessa
 		atts := make([]models.Attachmentable, 0, len(opts.Attachments))
 		for _, a := range opts.Attachments {
 			if len(a.Content) >= MaxInlineAttachmentBytes {
-				return fmt.Errorf("attachment %q is %d bytes; inline attachments must be under 3 MB", a.Name, len(a.Content))
+				return nil, fmt.Errorf("attachment %q is %d bytes; inline attachments must be under 3 MB", a.Name, len(a.Content))
 			}
 			totalAttachmentBytes += len(a.Content)
 			if totalAttachmentBytes >= MaxInlineAttachmentBytes {
-				return fmt.Errorf("total attachment size is %d bytes; inline attachments must be under 3 MB", totalAttachmentBytes)
+				return nil, fmt.Errorf("total attachment size is %d bytes; inline attachments must be under 3 MB", totalAttachmentBytes)
 			}
 			fileAtt := models.NewFileAttachment()
 			odataType := "#microsoft.graph.fileAttachment"
@@ -406,7 +419,7 @@ func (c *Client) SendMessage(ctx context.Context, target string, opts *SendMessa
 		case importanceHigh:
 			imp = models.HIGH_IMPORTANCE
 		default:
-			return fmt.Errorf("invalid importance: %q (must be low, normal, or high)", opts.Importance)
+			return nil, fmt.Errorf("invalid importance: %q (must be low, normal, or high)", opts.Importance)
 		}
 		msg.SetImportance(&imp)
 	}
@@ -415,6 +428,62 @@ func (c *Client) SendMessage(ctx context.Context, target string, opts *SendMessa
 	sendBody.SetMessage(msg)
 	saveToSent := true
 	sendBody.SetSaveToSentItems(&saveToSent)
+
+	payload, err := c.marshalSendMailBody(sendBody)
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) >= MaxSendMailRequestBytes {
+		return nil, fmt.Errorf("sendMail request is %d bytes; total serialized request (including base64-encoded attachments and message overhead) must be under 4 MB", len(payload))
+	}
+
+	return sendBody, nil
+}
+
+func (c *Client) serializationWriterFactory() (serialization.SerializationWriterFactory, error) {
+	if c != nil && c.inner != nil && c.inner.GetAdapter() != nil {
+		if factory := c.inner.GetAdapter().GetSerializationWriterFactory(); factory != nil {
+			return factory, nil
+		}
+	}
+	adapter, err := msgraphsdk.NewGraphRequestAdapterWithParseNodeFactoryAndSerializationWriterFactoryAndHttpClient(
+		&absauth.AnonymousAuthenticationProvider{}, nil, nil, &http.Client{},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initializing JSON serializer: %w", err)
+	}
+	return adapter.GetSerializationWriterFactory(), nil
+}
+
+func (c *Client) marshalSendMailBody(sendBody serialization.Parsable) ([]byte, error) {
+	factory, err := c.serializationWriterFactory()
+	if err != nil {
+		return nil, err
+	}
+	writer, err := factory.GetSerializationWriter("application/json")
+	if err != nil {
+		return nil, fmt.Errorf("creating JSON serializer: %w", err)
+	}
+	defer func() { _ = writer.Close() }()
+
+	if err := writer.WriteObjectValue("", sendBody); err != nil {
+		return nil, fmt.Errorf("serializing sendMail request: %w", err)
+	}
+	data, err := writer.GetSerializedContent()
+	if err != nil {
+		return nil, fmt.Errorf("reading serialized sendMail request: %w", err)
+	}
+	return data, nil
+}
+
+func (c *Client) SendMessage(ctx context.Context, target string, opts *SendMessageOptions) error {
+	if err := c.ensureMaySend(); err != nil {
+		return err
+	}
+	sendBody, err := c.buildAndValidateSendMailBody(opts)
+	if err != nil {
+		return err
+	}
 
 	if err := c.targetUser(target).SendMail().Post(ctx, sendBody, nil); err != nil {
 		if target != "" {
