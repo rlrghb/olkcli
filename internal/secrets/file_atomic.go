@@ -144,22 +144,22 @@ func (k *atomicFileKeyring) Set(item keyring.Item) error { //nolint:gocritic // 
 	if err != nil {
 		return fmt.Errorf("coordinating staging directory: %w", err)
 	}
+	defer func() {
+		_ = coordLock.Close()
+	}()
 	k.cleanupAbandonedStagingLocked()
 
 	tmpDir, err := os.MkdirTemp(k.dir, tmpDirPrefix)
 	if err != nil {
-		_ = coordLock.Close()
 		return fmt.Errorf("creating staging directory: %w", err)
 	}
 	if k.beforeStageLock != nil {
 		if err := k.beforeStageLock(tmpDir); err != nil {
-			_ = coordLock.Close()
 			_ = os.RemoveAll(tmpDir)
 			return err
 		}
 	}
 	lockFile, err := lockStagingDir(tmpDir)
-	_ = coordLock.Close()
 	if err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return fmt.Errorf("locking staging directory: %w", err)
@@ -217,13 +217,25 @@ func (k *atomicFileKeyring) Set(item keyring.Item) error { //nolint:gocritic // 
 }
 
 // Remove deletes an item from the file keyring and cleans up any abandoned
-// staging directories.
+// staging directories, serializing against in-flight writes.
 func (k *atomicFileKeyring) Remove(key string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
+	if _, err := os.Stat(k.dir); err == nil {
+		coordLock, err := lockStagingCoordinator(k.dir)
+		if err != nil {
+			return fmt.Errorf("coordinating keyring removal: %w", err)
+		}
+		defer func() {
+			_ = coordLock.Close()
+		}()
+	}
+
 	err := k.readRing.Remove(key)
-	k.cleanupAbandonedStaging()
+	if _, statErr := os.Stat(k.dir); statErr == nil {
+		k.cleanupAbandonedStagingLocked()
+	}
 	return err
 }
 
@@ -255,8 +267,8 @@ func stagingCoordinatorLockPath(dir string) string {
 	}
 	dir = filepath.Clean(dir)
 	sum := sha256.Sum256([]byte(dir))
-	name := fmt.Sprintf("olk-keyring-%d-%x.lock", os.Getuid(), sum[:8])
-	return filepath.Join(os.TempDir(), name)
+	name := fmt.Sprintf(".olk-keyring-%x.lock", sum[:8])
+	return filepath.Join(filepath.Dir(dir), name)
 }
 
 func lockStagingCoordinator(dir string) (*os.File, error) {
