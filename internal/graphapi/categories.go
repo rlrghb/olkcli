@@ -38,6 +38,9 @@ func (c *Client) ListCategories(ctx context.Context, target string) ([]Category,
 	if err != nil {
 		return nil, categoryError("listing categories", target, err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing categories: %w", errNilResponse)
+	}
 
 	categories := make([]Category, 0, len(resp.GetValue()))
 	for _, cat := range resp.GetValue() {

@@ -119,6 +119,9 @@ func (c *Client) ListContacts(ctx context.Context, target string, top, skip int3
 	if err != nil {
 		return nil, fmt.Errorf("listing contacts: %w", err)
 	}
+	if resp == nil {
+		return nil, fmt.Errorf("listing contacts: %w", errNilResponse)
+	}
 
 	contacts := make([]Contact, 0, len(resp.GetValue()))
 	for _, ct := range resp.GetValue() {
@@ -565,6 +568,9 @@ func (c *Client) SearchContacts(ctx context.Context, target, query string, top i
 	resp, err := c.targetUser(target).Contacts().Get(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("searching contacts: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("searching contacts: %w", errNilResponse)
 	}
 
 	contacts := make([]Contact, 0, len(resp.GetValue()))
