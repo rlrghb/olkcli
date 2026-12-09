@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"compress/gzip"
 	"io"
 	"net/http"
 	"os"
@@ -96,6 +98,17 @@ func TestMailSendRejectsOversizeAttachments(t *testing.T) {
 				bodyBytes, readErr := io.ReadAll(req.Body)
 				if readErr != nil {
 					t.Fatalf("reading request body: %v", readErr)
+				}
+				if len(bodyBytes) >= 2 && bodyBytes[0] == 0x1f && bodyBytes[1] == 0x8b {
+					gz, gzErr := gzip.NewReader(bytes.NewReader(bodyBytes))
+					if gzErr != nil {
+						t.Fatalf("opening gzip request body: %v", gzErr)
+					}
+					bodyBytes, readErr = io.ReadAll(gz)
+					_ = gz.Close()
+					if readErr != nil {
+						t.Fatalf("decompressing request body: %v", readErr)
+					}
 				}
 				serializedLen = len(bodyBytes)
 				return graphJSONResponse(req, `{}`)
