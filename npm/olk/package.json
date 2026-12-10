@@ -9,6 +9,9 @@
   "files": [
     "bin/olk.js"
   ],
+  "scripts": {
+    "test": "node --test"
+  },
   "optionalDependencies": {
     "olk-darwin-arm64": "0.0.0",
     "olk-darwin-x64": "0.0.0",
