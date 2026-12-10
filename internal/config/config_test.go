@@ -583,7 +583,7 @@ func TestLoadSave_MultiHopDanglingSymlink(t *testing.T) {
 		t.Fatalf("Unmarshal(%s): %v", finalTarget, err)
 	}
 	if saved.DefaultAccount != "bob@example.com" || saved.Clients["bob@example.com"].ClientID != "cid-bob" {
-		t.Errorf("unexpected target contents: %+v", saved)
+		t.Errorf("unexpected target contents: default_account=%q clients=%+v", saved.DefaultAccount, saved.Clients)
 	}
 
 	loaded, err := Load()
