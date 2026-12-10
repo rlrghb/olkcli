@@ -462,3 +462,135 @@ func TestConfigDir_EmptyHome_ReturnsAbsolutePath(t *testing.T) {
 		t.Fatalf("ConfigDir() = %q, want base %q", dir, Namespace)
 	}
 }
+
+func TestSave_UnchangedDoesNotOverwriteConcurrentWrite(t *testing.T) {
+	useTempConfigDir(t)
+
+	initial := &Config{Clients: map[string]Client{}}
+	initial.SetClient("alice@example.com", Client{ClientID: "cid-alice"})
+	initial.SetDefaultAccount("alice@example.com")
+	if err := initial.Save(); err != nil {
+		t.Fatalf("initial Save: %v", err)
+	}
+
+	// Simulate `auth clean --force` loading config and finding no accounts to remove.
+	cleanCfg, err := Load()
+	if err != nil {
+		t.Fatalf("clean Load: %v", err)
+	}
+
+	// Concurrent login adds a new account and updates the default account.
+	loginCfg, err := Load()
+	if err != nil {
+		t.Fatalf("login Load: %v", err)
+	}
+	loginCfg.SetClient("bob@example.com", Client{ClientID: "cid-bob"})
+	loginCfg.SetDefaultAccount("bob@example.com")
+	if err := loginCfg.Save(); err != nil {
+		t.Fatalf("login Save: %v", err)
+	}
+
+	// Unchanged Save must preserve the newer on-disk account and default.
+	if err := cleanCfg.Save(); err != nil {
+		t.Fatalf("clean Save: %v", err)
+	}
+
+	final, err := Load()
+	if err != nil {
+		t.Fatalf("final Load: %v", err)
+	}
+	if final.GetDefaultAccount() != "bob@example.com" {
+		t.Errorf("DefaultAccount on disk = %q, want bob@example.com", final.GetDefaultAccount())
+	}
+	if _, ok := final.Clients["alice@example.com"]; !ok {
+		t.Errorf("expected alice@example.com to remain in Clients")
+	}
+	if got := final.Clients["bob@example.com"]; got.ClientID != "cid-bob" {
+		t.Errorf("bob@example.com client = %+v, want ClientID cid-bob", got)
+	}
+	if cleanCfg.GetDefaultAccount() != "bob@example.com" {
+		t.Errorf("cleanCfg DefaultAccount = %q, want bob@example.com", cleanCfg.GetDefaultAccount())
+	}
+	if got := cleanCfg.Clients["bob@example.com"]; got.ClientID != "cid-bob" {
+		t.Errorf("cleanCfg bob@example.com client = %+v, want ClientID cid-bob", got)
+	}
+}
+
+func TestLoadSave_MultiHopDanglingSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink-creation requires elevated perms on windows")
+	}
+	dir := useTempConfigDir(t)
+
+	linksDir := t.TempDir()
+	targetsDir := t.TempDir()
+	finalTarget := filepath.Join(targetsDir, "nested", "missing.json")
+
+	link2 := filepath.Join(linksDir, "sub", "link2.json")
+	if err := os.MkdirAll(filepath.Dir(link2), 0o700); err != nil {
+		t.Fatalf("mkdir link2 dir: %v", err)
+	}
+	if err := os.Symlink(finalTarget, link2); err != nil {
+		t.Fatalf("symlink link2: %v", err)
+	}
+
+	link1 := filepath.Join(linksDir, "link1.json")
+	if err := os.Symlink(filepath.Join("sub", "link2.json"), link1); err != nil {
+		t.Fatalf("symlink link1: %v", err)
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	if err := os.Symlink(link1, ConfigFilePath()); err != nil {
+		t.Fatalf("symlink config.json: %v", err)
+	}
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load on multi-hop dangling symlink: %v", err)
+	}
+	cfg.SetDefaultAccount("bob@example.com")
+	cfg.SetClient("bob@example.com", Client{ClientID: "cid-bob"})
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save on multi-hop dangling symlink: %v", err)
+	}
+
+	for _, link := range []string{ConfigFilePath(), link1, link2} {
+		info, err := os.Lstat(link)
+		if err != nil {
+			t.Fatalf("Lstat(%s): %v", link, err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("Save should preserve symlink at %s", link)
+		}
+	}
+
+	targetInfo, err := os.Lstat(finalTarget)
+	if err != nil {
+		t.Fatalf("Lstat(%s): %v", finalTarget, err)
+	}
+	if !targetInfo.Mode().IsRegular() {
+		t.Fatalf("expected final target %s to be a regular file", finalTarget)
+	}
+
+	data, err := os.ReadFile(finalTarget)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", finalTarget, err)
+	}
+	var saved Config
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("Unmarshal(%s): %v", finalTarget, err)
+	}
+	if saved.DefaultAccount != "bob@example.com" || saved.Clients["bob@example.com"].ClientID != "cid-bob" {
+		t.Errorf("unexpected target contents: %+v", saved)
+	}
+
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load after Save: %v", err)
+	}
+	if loaded.GetDefaultAccount() != "bob@example.com" {
+		t.Errorf("DefaultAccount: got %q, want bob@example.com", loaded.GetDefaultAccount())
+	}
+}

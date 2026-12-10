@@ -107,44 +107,46 @@ func (c *Config) Save() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	hasTrackedChanges := c.dirtyDefault || c.dirtyTimezone || len(c.dirtyClients) > 0 || len(c.removedClients) > 0
-	toWrite := c
-	if hasTrackedChanges {
-		diskCfg, err := loadFromDisk()
-		if err != nil {
-			return err
-		}
-		for email := range c.removedClients {
-			delete(diskCfg.Clients, email)
-			if diskCfg.DefaultAccount == email {
-				diskCfg.DefaultAccount = ""
-			}
-		}
-		for email, client := range c.dirtyClients {
-			diskCfg.Clients[email] = client
-		}
-		if c.dirtyDefault {
-			diskCfg.DefaultAccount = c.DefaultAccount
-		}
-		if c.dirtyTimezone {
-			diskCfg.Timezone = c.Timezone
-		}
-		toWrite = diskCfg
-	}
-
-	if err := writeConfigLocked(toWrite); err != nil {
+	diskCfg, err := loadFromDisk()
+	if err != nil {
 		return err
 	}
 
-	if hasTrackedChanges {
-		c.DefaultAccount = toWrite.DefaultAccount
-		c.Timezone = toWrite.Timezone
-		c.Clients = toWrite.Clients
-		c.dirtyDefault = false
-		c.dirtyTimezone = false
-		c.dirtyClients = nil
-		c.removedClients = nil
+	hasTrackedChanges := c.dirtyDefault || c.dirtyTimezone || len(c.dirtyClients) > 0 || len(c.removedClients) > 0
+	if !hasTrackedChanges {
+		c.DefaultAccount = diskCfg.DefaultAccount
+		c.Timezone = diskCfg.Timezone
+		c.Clients = diskCfg.Clients
+		return nil
 	}
+
+	for email := range c.removedClients {
+		delete(diskCfg.Clients, email)
+		if diskCfg.DefaultAccount == email {
+			diskCfg.DefaultAccount = ""
+		}
+	}
+	for email, client := range c.dirtyClients {
+		diskCfg.Clients[email] = client
+	}
+	if c.dirtyDefault {
+		diskCfg.DefaultAccount = c.DefaultAccount
+	}
+	if c.dirtyTimezone {
+		diskCfg.Timezone = c.Timezone
+	}
+
+	if err := writeConfigLocked(diskCfg); err != nil {
+		return err
+	}
+
+	c.DefaultAccount = diskCfg.DefaultAccount
+	c.Timezone = diskCfg.Timezone
+	c.Clients = diskCfg.Clients
+	c.dirtyDefault = false
+	c.dirtyTimezone = false
+	c.dirtyClients = nil
+	c.removedClients = nil
 	return nil
 }
 
@@ -169,16 +171,6 @@ func writeConfigLocked(cfg *Config) error {
 // resolveConfigPath resolves symlinks (including dangling symlinks) so atomic
 // writes update the target file rather than replacing a dotfile symlink.
 func resolveConfigPath(path string) (string, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return path, nil
-		}
-		return "", err
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return path, nil
-	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil {
 		return resolved, nil
@@ -186,14 +178,35 @@ func resolveConfigPath(path string) (string, error) {
 	if !os.IsNotExist(err) {
 		return "", err
 	}
-	target, readErr := os.Readlink(path)
-	if readErr != nil {
-		return "", readErr
+
+	const maxSymlinkHops = 255
+	cur := filepath.Clean(path)
+	for hops := 0; hops < maxSymlinkHops; hops++ {
+		info, lstatErr := os.Lstat(cur)
+		if lstatErr != nil {
+			if os.IsNotExist(lstatErr) {
+				return cur, nil
+			}
+			return "", lstatErr
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return cur, nil
+		}
+
+		target, readErr := os.Readlink(cur)
+		if readErr != nil {
+			return "", readErr
+		}
+		if !filepath.IsAbs(target) {
+			dir := filepath.Dir(cur)
+			if evalDir, dirErr := filepath.EvalSymlinks(dir); dirErr == nil {
+				dir = evalDir
+			}
+			target = filepath.Join(dir, target)
+		}
+		cur = filepath.Clean(target)
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(path), target)
-	}
-	return filepath.Clean(target), nil
+	return "", fmt.Errorf("too many levels of symbolic links resolving %s", path)
 }
 
 // atomicWriteFile writes data to a temp file then renames it to the target path,
