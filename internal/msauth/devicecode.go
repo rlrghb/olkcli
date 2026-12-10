@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -182,12 +184,70 @@ func RequestDeviceCode(ctx context.Context, clientID, tenantID string, scopes []
 	return &dcResp, nil
 }
 
-const maxTransientRetries = 5
+const (
+	maxTransientRetries = 5
+	maxPollInterval     = 120 * time.Second
+)
 
 func isTransientStatus(statusCode int) bool {
 	return statusCode == http.StatusTooManyRequests ||
 		statusCode == http.StatusRequestTimeout ||
 		(statusCode >= 500 && statusCode <= 599)
+}
+
+// backoffWait computes the exponential backoff delay after consecutiveErrors
+// transient failures, starting at 2*interval and capped at maxPollInterval.
+func backoffWait(interval, consecutiveErrors int) time.Duration {
+	base := time.Duration(interval) * time.Second
+	if consecutiveErrors <= 0 {
+		return base
+	}
+	shift := min(consecutiveErrors, 10)
+	d := base << shift
+	if d <= 0 || d > maxPollInterval {
+		return maxPollInterval
+	}
+	return d
+}
+
+// parseRetryAfter parses an HTTP Retry-After header value (either non-negative
+// integer seconds or an HTTP-date) relative to now.
+func parseRetryAfter(val string, now time.Time) (time.Duration, bool) {
+	s := strings.TrimSpace(val)
+	if s == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(s, 10, 64); err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		const maxSecs = int64(math.MaxInt64 / int64(time.Second))
+		if secs > maxSecs {
+			secs = maxSecs
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(s); err == nil {
+		d := t.Sub(now)
+		if d < 0 {
+			d = 0
+		}
+		return d, true
+	}
+	return 0, false
+}
+
+// transientRetryWait returns the wait duration before the next retry after a
+// transient HTTP status. It applies exponential backoff and honors Retry-After
+// when the server requests a longer delay.
+func transientRetryWait(interval, consecutiveErrors int, resp *http.Response) time.Duration {
+	wait := backoffWait(interval, consecutiveErrors)
+	if resp != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+		if ra, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && ra > wait {
+			return ra
+		}
+	}
+	return wait
 }
 
 // PollForToken polls the token endpoint until the user completes authentication,
@@ -223,12 +283,15 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 	}
 
 	consecutiveErrors := 0
+	wait := time.Duration(interval) * time.Second
 
 	for {
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil, pollStopped(ctx)
-		case <-time.After(time.Duration(interval) * time.Second):
+		case <-timer.C:
 		}
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL(tenantID), strings.NewReader(data.Encode()))
@@ -246,8 +309,9 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 			}
 			consecutiveErrors++
 			if consecutiveErrors <= maxTransientRetries {
+				wait = backoffWait(interval, consecutiveErrors)
 				if verbose {
-					fmt.Fprintf(os.Stderr, "[verbose] poll request failed (%d/%d): %v (retrying)\n", consecutiveErrors, maxTransientRetries, err)
+					fmt.Fprintf(os.Stderr, "[verbose] poll request failed (%d/%d): %v (retrying in %s)\n", consecutiveErrors, maxTransientRetries, err, wait)
 				}
 				continue
 			}
@@ -262,8 +326,9 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 			}
 			consecutiveErrors++
 			if consecutiveErrors <= maxTransientRetries {
+				wait = backoffWait(interval, consecutiveErrors)
 				if verbose {
-					fmt.Fprintf(os.Stderr, "[verbose] poll response read failed (%d/%d): %v (retrying)\n", consecutiveErrors, maxTransientRetries, err)
+					fmt.Fprintf(os.Stderr, "[verbose] poll response read failed (%d/%d): %v (retrying in %s)\n", consecutiveErrors, maxTransientRetries, err, wait)
 				}
 				continue
 			}
@@ -281,6 +346,7 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 				case "authorization_pending":
 					// User hasn't completed auth yet; keep polling.
 					consecutiveErrors = 0
+					wait = time.Duration(interval) * time.Second
 					continue
 				case "expired_token":
 					// RFC 8628 section 3.5: the device code has expired.
@@ -292,13 +358,20 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 					if interval > 120 {
 						interval = 120
 					}
+					wait = time.Duration(interval) * time.Second
+					if resp.StatusCode == http.StatusTooManyRequests {
+						if ra, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && ra > wait {
+							wait = ra
+						}
+					}
 					continue
 				default:
 					if isTransientStatus(resp.StatusCode) {
 						consecutiveErrors++
 						if consecutiveErrors <= maxTransientRetries {
+							wait = transientRetryWait(interval, consecutiveErrors, resp)
 							if verbose {
-								fmt.Fprintf(os.Stderr, "[verbose] poll transient status %d (%d/%d), retrying\n", resp.StatusCode, consecutiveErrors, maxTransientRetries)
+								fmt.Fprintf(os.Stderr, "[verbose] poll transient status %d (%d/%d), retrying in %s\n", resp.StatusCode, consecutiveErrors, maxTransientRetries, wait)
 							}
 							continue
 						}
@@ -315,10 +388,11 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 			}
 			if isTransientStatus(resp.StatusCode) {
 				consecutiveErrors++
-				if verbose {
-					fmt.Fprintf(os.Stderr, "[verbose] poll response: status=%d (%d/%d)\n", resp.StatusCode, consecutiveErrors, maxTransientRetries)
-				}
 				if consecutiveErrors <= maxTransientRetries {
+					wait = transientRetryWait(interval, consecutiveErrors, resp)
+					if verbose {
+						fmt.Fprintf(os.Stderr, "[verbose] poll response: status=%d (%d/%d), retrying in %s\n", resp.StatusCode, consecutiveErrors, maxTransientRetries, wait)
+					}
 					continue
 				}
 			}
