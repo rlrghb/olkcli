@@ -221,7 +221,7 @@ func parseRetryAfter(val string, now time.Time) (time.Duration, bool) {
 		if secs < 0 {
 			return 0, false
 		}
-		const maxSecs = int64(math.MaxInt64 / int64(time.Second))
+		const maxSecs = math.MaxInt64 / int64(time.Second)
 		if secs > maxSecs {
 			secs = maxSecs
 		}
