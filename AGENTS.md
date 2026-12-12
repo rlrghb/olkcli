@@ -77,7 +77,7 @@
 ### Review vs. Land
 
 - **Review mode is read-only.** Inspect with `gh pr view <n>` / `gh pr diff <n>`; don't push to a contributor's branch while reviewing.
-- **Land mode**: never commit directly to `main` — branch, open a PR, and **wait for both CI jobs (`test`, `lint`) to pass** before merging. Merge with **squash** and delete the branch. Sync `main` and prune afterward.
+- **Land mode**: never commit directly to `main` — branch, open a PR, and **wait for both CI jobs (`test`, `lint`) to pass** before merging. Merge with **squash** and delete the branch when it belongs to this repository. Do not delete or attempt to delete branches in contributors' forks; leave those to their owners. Sync `main` and prune afterward.
 - Verify behavior before landing user-facing changes (run the binary / a live smoke test), not just unit tests.
 
 ## Security & Configuration
