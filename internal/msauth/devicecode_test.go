@@ -297,10 +297,13 @@ func TestBackoffWait(t *testing.T) {
 		{interval: 5, consecutiveErrors: 2, want: 20 * time.Second},
 		{interval: 5, consecutiveErrors: 3, want: 40 * time.Second},
 		{interval: 5, consecutiveErrors: 4, want: 80 * time.Second},
-		{interval: 5, consecutiveErrors: 5, want: 120 * time.Second},
+		{interval: 5, consecutiveErrors: 5, want: 160 * time.Second},
 		{interval: 1, consecutiveErrors: 1, want: 2 * time.Second},
 		{interval: 1, consecutiveErrors: 2, want: 4 * time.Second},
-		{interval: 60, consecutiveErrors: 2, want: 120 * time.Second},
+		{interval: 60, consecutiveErrors: 2, want: 240 * time.Second},
+		{interval: 120, consecutiveErrors: 1, want: 240 * time.Second},
+		{interval: 120, consecutiveErrors: 2, want: 480 * time.Second},
+		{interval: 120, consecutiveErrors: 5, want: 3840 * time.Second},
 	}
 
 	for _, tt := range tests {
@@ -484,4 +487,114 @@ func TestPollForTokenRetryAfterRespectsDeadlines(t *testing.T) {
 			t.Errorf("elapsed = %s, waited past caller deadline", elapsed)
 		}
 	})
+}
+
+func TestPollForTokenTimeoutBackoffRespectsDeadlines(t *testing.T) {
+	makeTimeoutServer := func(attempts *atomic.Int32, release <-chan struct{}) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			attempts.Add(1)
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			case <-time.After(250 * time.Millisecond):
+			}
+		}))
+	}
+
+	t.Run("device code deadline", func(t *testing.T) {
+		var attempts atomic.Int32
+		release := make(chan struct{})
+		srv := makeTimeoutServer(&attempts, release)
+		defer srv.Close()
+		defer close(release)
+		overrideAuthority(t, srv.URL)
+		overrideHTTPClient(t, &http.Client{Timeout: 50 * time.Millisecond})
+
+		start := time.Now()
+		// First poll at ~1s times out and schedules a 2s backoff (t ~ 3.05s),
+		// which must be cut short by the 2s device-code deadline.
+		_, err := PollForToken(context.Background(), testClientID, testTenantID, "device-code", 1, 2, "verifier", false)
+		if !errors.Is(err, ErrDeviceCodeExpired) {
+			t.Fatalf("error = %v, want ErrDeviceCodeExpired", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2800*time.Millisecond {
+			t.Errorf("elapsed = %s, waited past device-code deadline", elapsed)
+		}
+		if got := attempts.Load(); got != 1 {
+			t.Errorf("attempts = %d, want 1", got)
+		}
+	})
+
+	t.Run("caller context deadline", func(t *testing.T) {
+		var attempts atomic.Int32
+		release := make(chan struct{})
+		srv := makeTimeoutServer(&attempts, release)
+		defer srv.Close()
+		defer close(release)
+		overrideAuthority(t, srv.URL)
+		overrideHTTPClient(t, &http.Client{Timeout: 50 * time.Millisecond})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		start := time.Now()
+		_, err := PollForToken(ctx, testClientID, testTenantID, "device-code", 1, 60, "verifier", false)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+		}
+		if errors.Is(err, ErrDeviceCodeExpired) {
+			t.Fatal("caller deadline must not be reported as ErrDeviceCodeExpired")
+		}
+		if elapsed := time.Since(start); elapsed > 2800*time.Millisecond {
+			t.Errorf("elapsed = %s, waited past caller deadline", elapsed)
+		}
+		if got := attempts.Load(); got != 1 {
+			t.Errorf("attempts = %d, want 1", got)
+		}
+	})
+}
+
+func TestPollForTokenHonorsRetryAfterOn429AuthorizationPending(t *testing.T) {
+	var mu sync.Mutex
+	var timestamps []time.Time
+	var attempts atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		timestamps = append(timestamps, time.Now())
+		mu.Unlock()
+
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":"authorization_pending"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"access_token":"tok","refresh_token":"ref","expires_in":3600,"token_type":"Bearer"}`)
+	}))
+	defer srv.Close()
+	overrideAuthority(t, srv.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	tok, err := PollForToken(ctx, testClientID, testTenantID, "device-code", 1, 60, "verifier", false)
+	if err != nil {
+		t.Fatalf("PollForToken() unexpected error: %v", err)
+	}
+	if tok.AccessToken != "tok" {
+		t.Fatalf("PollForToken() = %+v, want access_token=tok", tok)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Errorf("attempts = %d, want 2", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(timestamps) != 2 {
+		t.Fatalf("len(timestamps) = %d, want 2", len(timestamps))
+	}
+	if gap := timestamps[1].Sub(timestamps[0]); gap < 6500*time.Millisecond {
+		t.Errorf("retry gap = %s, want >= 6.5s honoring Retry-After: 7 on 429 authorization_pending", gap)
+	}
 }
