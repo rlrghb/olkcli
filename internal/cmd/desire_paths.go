@@ -8,7 +8,7 @@ type SendCmd struct {
 	CC          []string `help:"CC recipients"`
 	BCC         []string `help:"BCC recipients"`
 	HTML        bool     `help:"Send body as HTML"`
-	Attach      []string `help:"File paths to attach" type:"path"`
+	Attach      []string `help:"File paths to attach (sendMail request under 4 MB encoded)" type:"path"`
 	Importance  string   `help:"Message importance: low|normal|high" enum:",low,normal,high" default:""`
 	ReadReceipt bool     `help:"Request a read receipt"`
 }

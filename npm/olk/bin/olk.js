@@ -4,9 +4,10 @@
 // Launcher for the `olk` CLI distributed via npm. The actual binary ships in a
 // per-platform optional dependency (olk-<platform>-<arch>); npm installs only
 // the one matching this host (via the package's "os"/"cpu" fields). We resolve
-// that binary and exec it, forwarding args, stdio, and exit code.
+// that binary and spawn it, forwarding args, stdio, signals, and exit code.
 
-const { execFileSync } = require("child_process");
+const { spawn } = require("child_process");
+const os = require("os");
 
 function binaryPath() {
   const pkg = `olk-${process.platform}-${process.arch}`;
@@ -22,14 +23,66 @@ function binaryPath() {
   }
 }
 
+let bin;
 try {
-  execFileSync(binaryPath(), process.argv.slice(2), { stdio: "inherit" });
+  bin = binaryPath();
 } catch (err) {
-  if (typeof err.status === "number") {
-    process.exit(err.status);
-  }
-  if (err.message) {
+  if (err && err.message) {
     process.stderr.write(err.message + "\n");
   }
   process.exit(1);
 }
+
+const child = spawn(bin, process.argv.slice(2), { stdio: "inherit" });
+
+const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+if (process.platform === "win32") {
+  signals.push("SIGBREAK");
+} else {
+  signals.push("SIGQUIT");
+}
+
+const handlers = new Map();
+for (const sig of signals) {
+  const handler = () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill(sig);
+      } catch (_) {
+        // Child may have exited between the status check and kill().
+      }
+    }
+  };
+  handlers.set(sig, handler);
+  process.on(sig, handler);
+}
+
+function cleanup() {
+  for (const [sig, handler] of handlers) {
+    process.removeListener(sig, handler);
+  }
+}
+
+child.on("error", (err) => {
+  cleanup();
+  if (err && err.message) {
+    process.stderr.write(err.message + "\n");
+  }
+  process.exit(1);
+});
+
+child.on("exit", (code, signal) => {
+  cleanup();
+  if (signal) {
+    if (process.platform !== "win32") {
+      try {
+        process.kill(process.pid, signal);
+      } catch (_) {
+        // Fall through to numeric exit code if re-raising fails.
+      }
+    }
+    const sigNum = os.constants.signals[signal];
+    process.exit(typeof sigNum === "number" ? 128 + sigNum : 1);
+  }
+  process.exit(typeof code === "number" ? code : 1);
+});
