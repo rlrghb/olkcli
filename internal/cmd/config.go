@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rlrghb/olkcli/internal/config"
 	"github.com/rlrghb/olkcli/internal/outfmt"
 )
 
@@ -19,23 +20,20 @@ type ConfigSetCmd struct {
 	Value string `arg:"" help:"Value to set"`
 }
 
-func (c *ConfigSetCmd) Run(ctx *RunContext) error {
-	cfg, err := ctx.Config()
-	if err != nil {
-		return err
-	}
-
+func (c *ConfigSetCmd) Run(_ *RunContext) error {
 	switch c.Key {
 	case "timezone":
 		if _, err := time.LoadLocation(c.Value); err != nil {
 			return fmt.Errorf("invalid timezone %q: %w", c.Value, err)
 		}
-		cfg.SetTimezone(c.Value)
 	default:
 		return fmt.Errorf("unknown config key: %s", c.Key)
 	}
 
-	if err := cfg.Save(); err != nil {
+	if err := config.Update(func(cfg *config.Config) error {
+		cfg.SetTimezone(c.Value)
+		return nil
+	}); err != nil {
 		return fmt.Errorf("saving config: %w", err)
 	}
 

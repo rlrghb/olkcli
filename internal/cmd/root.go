@@ -262,7 +262,7 @@ func (r *RunContext) Config() (*config.Config, error) {
 		defer r.cache.mu.Unlock()
 
 		path := config.ConfigFilePath()
-		info, statErr := os.Lstat(path)
+		_, statErr := os.Stat(path)
 		if os.IsNotExist(statErr) && r.cache.cfg != nil && !r.cache.cfgExists {
 			r.cfg = r.cache.cfg
 			return r.cfg, nil
@@ -272,7 +272,7 @@ func (r *RunContext) Config() (*config.Config, error) {
 			sum    [32]byte
 			hasSum bool
 		)
-		if statErr == nil && info.Mode()&os.ModeSymlink == 0 {
+		if statErr == nil {
 			if data, readErr := os.ReadFile(path); readErr == nil {
 				sum = sha256.Sum256(data)
 				hasSum = true

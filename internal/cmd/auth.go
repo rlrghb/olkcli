@@ -101,28 +101,31 @@ func (c *AuthLoginCmd) Run(ctx *RunContext) error {
 		return explainLoginTimeout(loginCtx, err, c.Browser)
 	}
 
-	// Save client config for this account
-	cfg, err := ctx.Config()
-	if err != nil {
-		return err
-	}
-
-	cfg.SetClient(info.Email, config.Client{
-		ClientID: clientID,
-		TenantID: c.TenantID,
-	})
-
-	// Set as default if no default exists
-	if cfg.GetDefaultAccount() == "" {
-		cfg.SetDefaultAccount(info.Email)
-	}
-
-	if err := cfg.Save(); err != nil {
+	// Save client config and decide whether to set default atomically inside
+	// the locked config update so concurrent logouts cannot leave the account
+	// without a default.
+	if err := saveLoginConfig(info.Email, clientID, c.TenantID); err != nil {
 		return fmt.Errorf("saving config: %w", err)
 	}
+	ctx.cfg = nil
 
 	fmt.Printf("Logged in as %s (%s)\n", outfmt.Sanitize(info.DisplayName), outfmt.Sanitize(info.Email))
 	return nil
+}
+
+func saveLoginConfig(email, clientID, tenantID string) error {
+	return config.Update(func(cfg *config.Config) error {
+		cfg.SetClient(email, config.Client{
+			ClientID: clientID,
+			TenantID: tenantID,
+		})
+
+		// Set as default if no default exists
+		if cfg.GetDefaultAccount() == "" {
+			cfg.SetDefaultAccount(email)
+		}
+		return nil
+	})
 }
 
 type AuthLogoutCmd struct {
