@@ -67,6 +67,11 @@ func stderrPrompt(prompt string) (string, error) {
 
 // NewKeyringStore creates a new KeyringStore backed by the OS credential manager.
 func NewKeyringStore() (*KeyringStore, error) {
+	// Ensure the config directory (including any private fallback parent) is
+	// securely created and owned before creating the keyring subdirectory.
+	if err := config.EnsureConfigDir(); err != nil {
+		return nil, fmt.Errorf("ensuring config directory: %w", err)
+	}
 	// Pre-create keyring fallback directory with restrictive permissions
 	// to prevent other users from reading tokens on multi-user systems.
 	keyringDir := filepath.Join(config.ConfigDir(), "keyring")
