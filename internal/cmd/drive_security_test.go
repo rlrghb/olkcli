@@ -2,6 +2,10 @@ package cmd
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +49,63 @@ func TestValidateGraphURL_HostAndScheme(t *testing.T) {
 	// A trusted host with a public-resolving name should pass scheme+host checks.
 	if err := validateGraphURL("https://my.sharepoint.com/personal/file"); err != nil {
 		t.Logf("note: %q rejected (%v) — acceptable if DNS resolution failed offline", "my.sharepoint.com", err)
+	}
+}
+
+func TestValidateGraphURLWithProxy(t *testing.T) {
+	proxyURL, _ := url.Parse("http://127.0.0.1:8888")
+	withProxy := func(*http.Request) (*url.URL, error) { return proxyURL, nil }
+
+	for _, u := range []string{
+		"http://my.sharepoint.com/file",
+		"https://evil.com/file",
+		"https://127.0.0.1/file",
+	} {
+		if err := validateGraphURLWithProxy(u, withProxy); err == nil {
+			t.Errorf("validateGraphURLWithProxy(%q) = nil, want error", u)
+		}
+	}
+
+	// Trusted host passes even without external DNS when a proxy is configured.
+	if err := validateGraphURLWithProxy("https://nonexistent.invalid.sharepoint.com/file", withProxy); err != nil {
+		t.Errorf("validateGraphURLWithProxy(trusted host with proxy) = %v, want nil", err)
+	}
+}
+
+func TestHardenedDownloadClient_ProxyRoutingAndDirectSSRF(t *testing.T) {
+	// Loopback proxy server (simulates an enterprise proxy on a private IP).
+	proxied := false
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxySrv.Close()
+
+	proxyURL, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatalf("parse proxy URL: %v", err)
+	}
+	client := newHardenedDownloadClient(func(*http.Request) (*url.URL, error) {
+		return proxyURL, nil
+	})
+	resp, err := client.Get("http://example.sharepoint.com/test")
+	if err != nil {
+		t.Fatalf("proxied Get failed: %v", err)
+	}
+	resp.Body.Close()
+	if !proxied {
+		t.Error("expected request to be routed through proxy")
+	}
+
+	// Direct requests (no proxy) must still block private/loopback IPs at dial time.
+	directClient := newHardenedDownloadClient(func(*http.Request) (*url.URL, error) {
+		return nil, nil
+	})
+	resp2, err := directClient.Get(proxySrv.URL)
+	if resp2 != nil {
+		resp2.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "disallowed address") {
+		t.Fatalf("direct Get to loopback = (%v, %v), want disallowed address error", resp2, err)
 	}
 }

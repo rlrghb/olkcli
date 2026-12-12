@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	_ "time/tzdata"
 
@@ -114,17 +116,50 @@ func (c *mcpCache) setClient(key clientKey, client *graphapi.Client) *graphapi.C
 	return client
 }
 
+// transferTimeout bounds large OneDrive file transfers (up to 2 GB) when the
+// command is using only the default request timeout.
+const transferTimeout = 2 * time.Hour
+
 type RunContext struct {
-	Ctx    context.Context
-	Flags  *RootFlags
-	client *graphapi.Client
-	store  secrets.Store
-	cfg    *config.Config
-	cache  *mcpCache  // non-nil for MCP tool calls; caches store, cfg, client across calls
-	saves  *saveScope // set for MCP tool calls; nil for the CLI
+	Ctx   context.Context
+	Flags *RootFlags
+	// transferCtx, when non-nil, carries cancellation/signals without the
+	// default 60s API request deadline so large file transfers are not aborted
+	// by the default timeout. Nil when --timeout was explicitly requested.
+	transferCtx context.Context
+	// signalCtx, when non-nil, carries OS signal cancellation (SIGINT/SIGTERM)
+	// without the per-command request timeout.
+	signalCtx context.Context
+	client    *graphapi.Client
+	store     secrets.Store
+	cfg       *config.Config
+	cache     *mcpCache  // non-nil for MCP tool calls; caches store, cfg, client across calls
+	saves     *saveScope // set for MCP tool calls; nil for the CLI
 	// stdinIsProtocol marks an MCP tool call, whose stdin is the client's
 	// connection rather than input for the command.
 	stdinIsProtocol bool
+}
+
+// LongContext returns a context for a long-running operation bounded by
+// timeout. When the command is using only the default request timeout, it
+// detaches from that short API deadline while retaining parent cancellation and
+// signals. When --timeout was explicitly set, both the explicit deadline and
+// cancellation are preserved.
+func (r *RunContext) LongContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	base := r.Ctx
+	if r.transferCtx != nil {
+		base = r.transferCtx
+	}
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithTimeout(base, timeout)
+}
+
+// TransferContext returns a context for a long-running file transfer bounded by
+// transferTimeout.
+func (r *RunContext) TransferContext() (context.Context, context.CancelFunc) {
+	return r.LongContext(transferTimeout)
 }
 
 // bodyOrStdin returns body, or when it is empty a body piped on stdin. An MCP
@@ -137,18 +172,53 @@ func (r *RunContext) bodyOrStdin(body string) (string, error) {
 	if r.stdinIsProtocol {
 		return "", fmt.Errorf("body is required")
 	}
-	stat, err := os.Stdin.Stat()
+	stdin := os.Stdin
+	stat, err := stdin.Stat()
 	if err != nil {
 		return "", fmt.Errorf("checking stdin for a body: %w", err)
 	}
 	if stat.Mode()&os.ModeCharDevice != 0 {
 		return "", nil
 	}
-	data, err := io.ReadAll(io.LimitReader(os.Stdin, 4<<20)) // 4 MB limit
-	if err != nil {
+	ctx := r.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("reading stdin: %w", err)
 	}
-	return strings.TrimSpace(string(data)), nil
+
+	stop := context.AfterFunc(ctx, func() {
+		_ = stdin.SetReadDeadline(time.Now())
+	})
+	defer stop()
+
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan readResult, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(stdin, 4<<20)) // 4 MB limit
+		ch <- readResult{data: data, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return "", fmt.Errorf("reading stdin: %w", ctx.Err())
+	case res := <-ch:
+		if res.err != nil {
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("reading stdin: %w", ctx.Err())
+			}
+			return "", fmt.Errorf("reading stdin: %w", res.err)
+		}
+		return strings.TrimSpace(string(res.data)), nil
+	}
+}
+
+var newKeyringStore = func(ctx context.Context) (secrets.Store, error) {
+	return secrets.NewKeyringStoreContext(ctx)
 }
 
 // Store returns the keyring store, initializing if needed
@@ -164,7 +234,14 @@ func (r *RunContext) Store() (secrets.Store, error) {
 			return r.store, nil
 		}
 	}
-	store, err := secrets.NewKeyringStore()
+	storeCtx := r.signalCtx
+	if storeCtx == nil && r.cache == nil {
+		storeCtx = r.Ctx
+	}
+	if storeCtx == nil {
+		storeCtx = context.Background()
+	}
+	store, err := newKeyringStore(storeCtx)
 	if err != nil {
 		return nil, fmt.Errorf("initializing keyring: %w", err)
 	}
@@ -383,7 +460,9 @@ func Execute() int {
 		},
 	)
 
-	ctx_bg := context.Background()
+	baseCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	timeout := cli.Timeout
 	if timeout <= 0 {
 		timeout = 60
@@ -393,11 +472,18 @@ func Execute() int {
 		timeout = 600
 	}
 	var cancel context.CancelFunc
-	ctx_bg, cancel = context.WithTimeout(ctx_bg, time.Duration(timeout)*time.Second)
+	ctx_bg, cancel := context.WithTimeout(baseCtx, time.Duration(timeout)*time.Second)
 	defer cancel()
+
+	var transferCtx context.Context
+	if !timeoutExplicit(os.Args[1:], os.Getenv) {
+		transferCtx = baseCtx
+	}
 	runCtx := &RunContext{
-		Ctx:   ctx_bg,
-		Flags: &cli.RootFlags,
+		Ctx:         ctx_bg,
+		Flags:       &cli.RootFlags,
+		transferCtx: transferCtx,
+		signalCtx:   baseCtx,
 	}
 
 	// Command allow/deny lists gate dispatch. Applies to the bare CLI; the MCP
@@ -448,7 +534,7 @@ func writeCommandError(
 		code, status := graphapi.ErrorMetadata(err)
 		msg := outfmt.SanitizeMultiline(err.Error())
 		var notice string
-		if wrapUntrusted && msg != "" {
+		if wrapUntrusted {
 			notice, msg = outfmt.WrapUntrustedText(msg)
 		}
 		value := struct {
@@ -473,4 +559,19 @@ func writeCommandError(
 		"Error: %s\n",
 		outfmt.SanitizeMultiline(err.Error()),
 	)
+}
+
+func timeoutExplicit(args []string, getenv func(string) string) bool {
+	if getenv != nil && getenv("OLK_TIMEOUT") != "" {
+		return true
+	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--timeout" || strings.HasPrefix(arg, "--timeout=") {
+			return true
+		}
+	}
+	return false
 }

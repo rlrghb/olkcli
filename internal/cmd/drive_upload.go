@@ -5,13 +5,18 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/rlrghb/olkcli/internal/outfmt"
 )
@@ -21,7 +26,15 @@ const (
 	maxSimpleUpload = 4 << 20
 	// uploadChunkSize is the chunk size for resumable uploads (10 MB, multiple of 320 KB).
 	uploadChunkSize = 10 * 1024 * 1024
+	// maxChunkRetries is the maximum number of retry/resume attempts per chunk.
+	maxChunkRetries = 4
+	// maxRetryBackoff caps exponential backoff delays.
+	maxRetryBackoff = 60 * time.Second
 )
+
+// chunkRetryBaseDelay is the initial backoff between chunk upload retries.
+// Overridden in tests for speed.
+var chunkRetryBaseDelay = time.Second
 
 // DriveUploadCmd uploads a file.
 type DriveUploadCmd struct {
@@ -89,8 +102,10 @@ func (c *DriveUploadCmd) Run(ctx *RunContext) error {
 	defer f.Close()
 
 	totalSize := info.Size()
+	txCtx, txCancel := ctx.TransferContext()
+	defer txCancel()
 	// re-validates redirects + denies internal IPs at dial time
-	if err := uploadChunks(ctx.Ctx, hardenedDownloadClient(), uploadURL, f, totalSize); err != nil {
+	if err := uploadChunks(txCtx, hardenedDownloadClient(), uploadURL, f, totalSize); err != nil {
 		return err
 	}
 
@@ -99,11 +114,14 @@ func (c *DriveUploadCmd) Run(ctx *RunContext) error {
 	return nil
 }
 
-// uploadChunks sends totalSize bytes of f to a resumable upload session, and
-// succeeds only once the server confirms the final range.
-func uploadChunks(ctx context.Context, httpClient *http.Client, uploadURL string, f io.Reader, totalSize int64) error {
+// uploadChunks sends totalSize bytes of f to a resumable upload session,
+// retrying transient failures and resuming from the server's nextExpectedRanges
+// when a chunk is partially accepted or a range mismatch occurs. It succeeds
+// only once the server confirms the final range.
+func uploadChunks(ctx context.Context, httpClient *http.Client, uploadURL string, f io.ReadSeeker, totalSize int64) error {
 	buf := make([]byte, uploadChunkSize)
 	var offset int64
+	retries := 0
 
 	finished := false
 	for offset < totalSize {
@@ -126,7 +144,62 @@ func uploadChunks(ctx context.Context, httpClient *http.Client, uploadURL string
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			return fmt.Errorf("uploading chunk: %w", transportFailure(err))
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || retries >= maxChunkRetries {
+				return fmt.Errorf("uploading chunk: %w", transportFailure(err))
+			}
+			retries++
+			if waitErr := waitRetry(ctx, retryDelay(retries, "")); waitErr != nil {
+				return fmt.Errorf("uploading chunk: %w", waitErr)
+			}
+			// Check whether the server already persisted this chunk before the
+			// connection dropped so we can resume from its expected offset.
+			if nextOffset, ok := queryUploadOffset(ctx, httpClient, uploadURL, totalSize); ok && nextOffset > offset {
+				if _, seekErr := f.Seek(nextOffset, io.SeekStart); seekErr != nil {
+					return fmt.Errorf("seeking file for resume at byte %d: %w", nextOffset, seekErr)
+				}
+				offset = nextOffset
+				retries = 0
+				continue
+			}
+			if _, seekErr := f.Seek(offset, io.SeekStart); seekErr != nil {
+				return fmt.Errorf("seeking file for retry at byte %d: %w", offset, seekErr)
+			}
+			continue
+		}
+
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			io.Copy(io.Discard, resp.Body) //nolint:errcheck // drain body for connection reuse
+			resp.Body.Close()
+			if retries >= maxChunkRetries {
+				return fmt.Errorf("upload chunk failed: HTTP %d", resp.StatusCode)
+			}
+			retries++
+			nextOffset, ok := queryUploadOffset(ctx, httpClient, uploadURL, totalSize)
+			if !ok {
+				return fmt.Errorf("upload chunk failed: HTTP %d", resp.StatusCode)
+			}
+			if _, seekErr := f.Seek(nextOffset, io.SeekStart); seekErr != nil {
+				return fmt.Errorf("seeking file for resume at byte %d: %w", nextOffset, seekErr)
+			}
+			offset = nextOffset
+			continue
+		}
+
+		if isRetryableStatus(resp.StatusCode) {
+			retryAfter := resp.Header.Get("Retry-After")
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+			resp.Body.Close()
+			if retries >= maxChunkRetries {
+				return fmt.Errorf("upload chunk failed: HTTP %d: %s", resp.StatusCode, string(body))
+			}
+			retries++
+			if waitErr := waitRetry(ctx, retryDelay(retries, retryAfter)); waitErr != nil {
+				return fmt.Errorf("uploading chunk: %w", waitErr)
+			}
+			if _, seekErr := f.Seek(offset, io.SeekStart); seekErr != nil {
+				return fmt.Errorf("seeking file for retry at byte %d: %w", offset, seekErr)
+			}
+			continue
 		}
 
 		if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
@@ -141,6 +214,7 @@ func uploadChunks(ctx context.Context, httpClient *http.Client, uploadURL string
 		resp.Body.Close()
 
 		offset += int64(n)
+		retries = 0
 		pct := int(float64(offset) / float64(totalSize) * 100)
 		fmt.Fprintf(os.Stderr, "\rUploading... %d%%", pct)
 	}
@@ -150,6 +224,90 @@ func uploadChunks(ctx context.Context, httpClient *http.Client, uploadURL string
 	}
 
 	return nil
+}
+
+func isRetryableStatus(code int) bool {
+	switch code {
+	case http.StatusRequestTimeout,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+func retryDelay(attempt int, retryAfter string) time.Duration {
+	if trimmed := strings.TrimSpace(retryAfter); trimmed != "" {
+		if secs, err := strconv.ParseInt(trimmed, 10, 64); err == nil && secs >= 0 {
+			const maxSecs = int64(math.MaxInt64 / time.Second)
+			if secs > maxSecs {
+				return time.Duration(math.MaxInt64)
+			}
+			return time.Duration(secs) * time.Second
+		}
+		if t, err := http.ParseTime(trimmed); err == nil {
+			if d := time.Until(t); d > 0 {
+				return d
+			}
+			return 0
+		}
+	}
+	if attempt < 1 {
+		attempt = 1
+	}
+	d := chunkRetryBaseDelay << (attempt - 1)
+	return min(d, maxRetryBackoff)
+}
+
+func waitRetry(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func queryUploadOffset(ctx context.Context, httpClient *http.Client, uploadURL string, totalSize int64) (int64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uploadURL, http.NoBody)
+	if err != nil {
+		return 0, false
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, resp.Body) //nolint:errcheck // drain body for connection reuse
+		return 0, false
+	}
+
+	var status struct {
+		NextExpectedRanges []string `json:"nextExpectedRanges"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&status); err != nil {
+		return 0, false
+	}
+	if len(status.NextExpectedRanges) == 0 {
+		return 0, false
+	}
+	startStr, _, _ := strings.Cut(status.NextExpectedRanges[0], "-")
+	offset, err := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
+	if err != nil || offset < 0 || offset >= totalSize {
+		return 0, false
+	}
+	return offset, true
 }
 
 // transportFailure describes a failed request without its error text. The

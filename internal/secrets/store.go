@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,21 +35,31 @@ type KeyringStore struct {
 	ring keyring.Keyring
 }
 
-// stderrPrompt prompts for a password on stderr and reads it from the
-// controlling terminal. Unlike keyring.TerminalPrompt it never writes to
-// stdout, so JSON/pipe output is not corrupted.
-func stderrPrompt(prompt string) (string, error) {
-	if runtime.GOOS == "windows" {
-		fmt.Fprintf(os.Stderr, "%s: ", prompt)
-		b, err := term.ReadPassword(int(os.Stdin.Fd()))
-		if err != nil {
-			return "", fmt.Errorf("reading password: %w", err)
-		}
-		fmt.Fprintln(os.Stderr)
-		return string(b), nil
+var (
+	openPromptTTY    = func() (*os.File, error) { return os.Open("/dev/tty") }
+	readPassword     = term.ReadPassword
+	getTermState     = term.GetState
+	restoreTermState = term.Restore
+)
+
+// stderrPromptWithContext prompts for a password on stderr and reads it from
+// the controlling terminal while observing ctx cancellation. Unlike
+// keyring.TerminalPrompt it never writes to stdout, so JSON/pipe output is not
+// corrupted.
+func stderrPromptWithContext(ctx context.Context, prompt string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("reading password: %w", err)
 	}
 
-	tty, err := os.Open("/dev/tty")
+	if runtime.GOOS == "windows" {
+		fmt.Fprintf(os.Stderr, "%s: ", prompt)
+		return readPasswordWithContext(ctx, int(os.Stdin.Fd()))
+	}
+
+	tty, err := openPromptTTY()
 	if err != nil {
 		return "", fmt.Errorf(
 			"cannot open terminal for password prompt: %w\n"+
@@ -57,18 +68,50 @@ func stderrPrompt(prompt string) (string, error) {
 	defer tty.Close()
 
 	fmt.Fprintf(os.Stderr, "%s: ", prompt)
-	b, err := term.ReadPassword(int(tty.Fd()))
-	if err != nil {
-		return "", fmt.Errorf("reading password: %w", err)
+	return readPasswordWithContext(ctx, int(tty.Fd()))
+}
+
+func readPasswordWithContext(ctx context.Context, fd int) (string, error) {
+	state, stateErr := getTermState(fd)
+
+	type readResult struct {
+		password []byte
+		err      error
 	}
-	fmt.Fprintln(os.Stderr)
-	return string(b), nil
+	ch := make(chan readResult, 1)
+	go func() {
+		b, err := readPassword(fd)
+		ch <- readResult{password: b, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		if stateErr == nil {
+			_ = restoreTermState(fd, state)
+		}
+		fmt.Fprintln(os.Stderr)
+		return "", fmt.Errorf("reading password: %w", ctx.Err())
+	case res := <-ch:
+		if res.err != nil {
+			return "", fmt.Errorf("reading password: %w", res.err)
+		}
+		fmt.Fprintln(os.Stderr)
+		return string(res.password), nil
+	}
 }
 
 // NewKeyringStore creates a new KeyringStore backed by the OS credential manager.
 func NewKeyringStore() (*KeyringStore, error) {
-	// Ensure the config directory (including any private fallback parent) is
-	// securely created and owned before creating the keyring subdirectory.
+	return NewKeyringStoreContext(context.Background())
+}
+
+// NewKeyringStoreContext creates a new KeyringStore whose interactive password
+// prompt observes ctx cancellation.
+func NewKeyringStoreContext(ctx context.Context) (*KeyringStore, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Validate the fallback directory before creating the keyring directory.
 	if err := config.EnsureConfigDir(); err != nil {
 		return nil, fmt.Errorf("ensuring config directory: %w", err)
 	}
@@ -91,7 +134,9 @@ func NewKeyringStore() (*KeyringStore, error) {
 	if pw := os.Getenv("OLK_KEYRING_PASSWORD"); pw != "" {
 		passwordFunc = keyring.FixedStringPrompt(pw)
 	} else {
-		passwordFunc = stderrPrompt
+		passwordFunc = func(prompt string) (string, error) {
+			return stderrPromptWithContext(ctx, prompt)
+		}
 	}
 
 	cfg := keyringConfig(keyringDir, passwordFunc)

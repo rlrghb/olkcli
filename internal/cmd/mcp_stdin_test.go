@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -104,4 +105,84 @@ func TestBodyFromAnUnreadableStdinIsAnError(t *testing.T) {
 	if got, err := (&RunContext{}).bodyOrStdin(""); err == nil {
 		t.Errorf("bodyOrStdin = %q, nil; want an error", got)
 	}
+}
+
+func TestBodyOrStdinUnblocksOnCancel(t *testing.T) {
+	openPipe := func(t *testing.T) {
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := os.Stdin
+		os.Stdin = r
+		t.Cleanup(func() {
+			os.Stdin = saved
+			_ = w.Close()
+			_ = r.Close()
+		})
+	}
+
+	t.Run("bodyOrStdin", func(t *testing.T) {
+		openPipe(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := (&RunContext{Ctx: ctx}).bodyOrStdin("")
+			errCh <- err
+		}()
+		time.Sleep(10 * time.Millisecond)
+		cancel()
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("bodyOrStdin err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("bodyOrStdin remained blocked on open pipe after context cancellation")
+		}
+	})
+
+	t.Run("mail send", func(t *testing.T) {
+		openPipe(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			cmd := &MailSendCmd{To: []string{"a@example.com"}, Subject: "s"}
+			errCh <- cmd.Run(&RunContext{Ctx: ctx, Flags: &RootFlags{}})
+		}()
+		time.Sleep(10 * time.Millisecond)
+		cancel()
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("MailSendCmd.Run err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("MailSendCmd.Run remained blocked on open pipe after context cancellation")
+		}
+	})
+
+	t.Run("mail drafts create", func(t *testing.T) {
+		openPipe(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			cmd := &MailDraftsCreateCmd{To: []string{"a@example.com"}, Subject: "s"}
+			errCh <- cmd.Run(&RunContext{Ctx: ctx, Flags: &RootFlags{}})
+		}()
+		time.Sleep(10 * time.Millisecond)
+		cancel()
+
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("MailDraftsCreateCmd.Run err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("MailDraftsCreateCmd.Run remained blocked on open pipe after context cancellation")
+		}
+	})
 }

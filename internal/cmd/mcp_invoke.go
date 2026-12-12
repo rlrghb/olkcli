@@ -71,7 +71,7 @@ func makeHandler(b *toolBinding) mcp.ToolHandler {
 		if saves == nil {
 			saves = &saveScope{refusal: "no --download-dir is set"}
 		}
-		runCtx := &RunContext{Ctx: callCtx, Flags: &cli.RootFlags, cache: b.env.cache, saves: saves, stdinIsProtocol: true}
+		runCtx := &RunContext{Ctx: callCtx, signalCtx: b.env.signalCtx, Flags: &cli.RootFlags, cache: b.env.cache, saves: saves, stdinIsProtocol: true}
 
 		limit := b.maxOutputBytes
 		if limit <= 0 {

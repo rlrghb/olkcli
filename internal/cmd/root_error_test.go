@@ -168,3 +168,30 @@ func TestImmutableIDsFlagUsesDocumentedSpelling(t *testing.T) {
 		t.Fatal("--immutable-ids did not set RootFlags.ImmutableIDs")
 	}
 }
+
+func TestWriteCommandErrorOmitsEmptyMessageInJSON(t *testing.T) {
+	for _, wrapUntrusted := range []bool{false, true} {
+		var stdout bytes.Buffer
+		var stderr bytes.Buffer
+
+		writeCommandError(true, wrapUntrusted, errors.New(""), &stdout, &stderr)
+
+		var got map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("wrapUntrusted=%v: JSON error output: %v", wrapUntrusted, err)
+		}
+		if _, hasNotice := got["untrustedNotice"]; hasNotice {
+			t.Fatalf("wrapUntrusted=%v: expected untrustedNotice to be omitted for empty message, got %v", wrapUntrusted, got)
+		}
+		errObj, ok := got["error"].(map[string]any)
+		if !ok {
+			t.Fatalf("wrapUntrusted=%v: missing error object in %v", wrapUntrusted, got)
+		}
+		if _, hasMsg := errObj["message"]; hasMsg {
+			t.Fatalf("wrapUntrusted=%v: expected message field to be omitted for empty error, got %v", wrapUntrusted, errObj)
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("wrapUntrusted=%v: stderr = %q, want empty", wrapUntrusted, stderr.String())
+		}
+	}
+}

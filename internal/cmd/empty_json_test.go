@@ -136,5 +136,14 @@ func TestAuthListAndStatusEmptyJSONOutput(t *testing.T) {
 		if env.Count != 0 || env.Results.Authenticated || env.Results.Status != "unconfigured" {
 			t.Fatalf("unexpected auth status JSON: %+v", env)
 		}
+		var raw struct {
+			Results map[string]any `json:"results"`
+		}
+		if err := json.Unmarshal([]byte(output), &raw); err != nil {
+			t.Fatalf("expected valid JSON envelope, got %q: %v", output, err)
+		}
+		if _, hasAccount := raw.Results["account"]; hasAccount {
+			t.Fatalf("expected account field to be omitted when unconfigured, got %+v", raw.Results)
+		}
 	})
 }
