@@ -98,10 +98,11 @@ func TestKeyringPasswordPromptExitsOnSIGTERM(t *testing.T) {
 		}
 		env = append(env, kv)
 	}
-	cmd.Env = append(env,
+	env = append(env,
 		"OLK_TEST_KEYRING_SIGNAL_HELPER=1",
 		"OLK_TEST_KEYRING_DIR="+dir,
 	)
+	cmd.Env = env
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -167,14 +168,17 @@ func TestKeyringPasswordPromptSIGTERMHelper(t *testing.T) {
 	if os.Getenv("OLK_TEST_KEYRING_SIGNAL_HELPER") != "1" {
 		return
 	}
+	os.Exit(runKeyringPasswordPromptSIGTERMHelper())
+}
 
+func runKeyringPasswordPromptSIGTERMHelper() int {
 	baseCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	r, w, err := os.Pipe()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pipe: %v\n", err)
-		os.Exit(2)
+		return 2
 	}
 	defer w.Close()
 
@@ -204,11 +208,11 @@ func TestKeyringPasswordPromptSIGTERMHelper(t *testing.T) {
 	ring, err := openKeyring(&cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "openKeyring: %v\n", err)
-		os.Exit(2)
+		return 2
 	}
 
 	if err := ring.Set(keyring.Item{Key: TokenKey("user@example.com"), Data: []byte("secret")}); err != nil {
-		os.Exit(1)
+		return 1
 	}
-	os.Exit(0)
+	return 0
 }
