@@ -310,7 +310,7 @@ func (c *AuthStatusCmd) Run(ctx *RunContext) error {
 	if email == "" {
 		if ctx.Flags.JSON {
 			return ctx.Printer().PrintJSON(struct {
-				Account       string `json:"account"`
+				Account       string `json:"account,omitempty"`
 				Authenticated bool   `json:"authenticated"`
 				Status        string `json:"status"`
 			}{
@@ -333,7 +333,7 @@ func (c *AuthStatusCmd) Run(ctx *RunContext) error {
 
 	if ctx.Flags.JSON {
 		return ctx.Printer().PrintJSON(struct {
-			Account       string `json:"account"`
+			Account       string `json:"account,omitempty"`
 			Authenticated bool   `json:"authenticated"`
 			Status        string `json:"status"`
 		}{
