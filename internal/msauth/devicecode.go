@@ -184,10 +184,7 @@ func RequestDeviceCode(ctx context.Context, clientID, tenantID string, scopes []
 	return &dcResp, nil
 }
 
-const (
-	maxTransientRetries = 5
-	maxPollInterval     = 120 * time.Second
-)
+const maxTransientRetries = 5
 
 func isTransientStatus(statusCode int) bool {
 	return statusCode == http.StatusTooManyRequests ||
@@ -196,18 +193,19 @@ func isTransientStatus(statusCode int) bool {
 }
 
 // backoffWait computes the exponential backoff delay after consecutiveErrors
-// transient failures, starting at 2*interval and capped at maxPollInterval.
+// transient failures, starting at 2*interval without capping at the 120s
+// polling interval. PollForToken bounds the actual sleep by the device-code
+// and context deadlines via ctx.Done().
 func backoffWait(interval, consecutiveErrors int) time.Duration {
 	base := time.Duration(interval) * time.Second
-	if consecutiveErrors <= 0 {
+	if consecutiveErrors <= 0 || base <= 0 {
 		return base
 	}
 	shift := min(consecutiveErrors, 10)
-	d := base << shift
-	if d <= 0 || d > maxPollInterval {
-		return maxPollInterval
+	if base > time.Duration(math.MaxInt64>>shift) {
+		return math.MaxInt64
 	}
-	return d
+	return base << shift
 }
 
 // parseRetryAfter parses an HTTP Retry-After header value (either non-negative
@@ -237,17 +235,22 @@ func parseRetryAfter(val string, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
+// retryAfterWait honors a Retry-After header on 429 or 503 responses when
+// the server requests a delay longer than minWait.
+func retryAfterWait(resp *http.Response, minWait time.Duration) time.Duration {
+	if resp != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+		if ra, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && ra > minWait {
+			return ra
+		}
+	}
+	return minWait
+}
+
 // transientRetryWait returns the wait duration before the next retry after a
 // transient HTTP status. It applies exponential backoff and honors Retry-After
 // when the server requests a longer delay.
 func transientRetryWait(interval, consecutiveErrors int, resp *http.Response) time.Duration {
-	wait := backoffWait(interval, consecutiveErrors)
-	if resp != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
-		if ra, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && ra > wait {
-			return ra
-		}
-	}
-	return wait
+	return retryAfterWait(resp, backoffWait(interval, consecutiveErrors))
 }
 
 // PollForToken polls the token endpoint until the user completes authentication,
@@ -344,9 +347,10 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 				}
 				switch errResp.Error {
 				case "authorization_pending":
-					// User hasn't completed auth yet; keep polling.
+					// User hasn't completed auth yet; keep polling, while still
+					// honoring Retry-After if the server throttled the request.
 					consecutiveErrors = 0
-					wait = time.Duration(interval) * time.Second
+					wait = retryAfterWait(resp, time.Duration(interval)*time.Second)
 					continue
 				case "expired_token":
 					// RFC 8628 section 3.5: the device code has expired.
@@ -358,12 +362,7 @@ func PollForToken(ctx context.Context, clientID, tenantID, deviceCode string, in
 					if interval > 120 {
 						interval = 120
 					}
-					wait = time.Duration(interval) * time.Second
-					if resp.StatusCode == http.StatusTooManyRequests {
-						if ra, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && ra > wait {
-							wait = ra
-						}
-					}
+					wait = retryAfterWait(resp, time.Duration(interval)*time.Second)
 					continue
 				default:
 					if isTransientStatus(resp.StatusCode) {
