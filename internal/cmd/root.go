@@ -127,6 +127,9 @@ type RunContext struct {
 	// default 60s API request deadline so large file transfers are not aborted
 	// by the default timeout. Nil when --timeout was explicitly requested.
 	transferCtx context.Context
+	// signalCtx, when non-nil, carries OS signal cancellation (SIGINT/SIGTERM)
+	// without the per-command request timeout.
+	signalCtx context.Context
 	client      *graphapi.Client
 	store       secrets.Store
 	cfg         *config.Config
@@ -227,7 +230,14 @@ func (r *RunContext) Store() (secrets.Store, error) {
 			return r.store, nil
 		}
 	}
-	store, err := secrets.NewKeyringStore()
+	storeCtx := r.signalCtx
+	if storeCtx == nil && r.cache == nil {
+		storeCtx = r.Ctx
+	}
+	if storeCtx == nil {
+		storeCtx = context.Background()
+	}
+	store, err := secrets.NewKeyringStoreContext(storeCtx)
 	if err != nil {
 		return nil, fmt.Errorf("initializing keyring: %w", err)
 	}
@@ -469,6 +479,7 @@ func Execute() int {
 		Ctx:         ctx_bg,
 		Flags:       &cli.RootFlags,
 		transferCtx: transferCtx,
+		signalCtx:   baseCtx,
 	}
 
 	// Command allow/deny lists gate dispatch. Applies to the bare CLI; the MCP
@@ -527,7 +538,7 @@ func writeCommandError(
 			Error           struct {
 				Code    string `json:"code"`
 				Status  int    `json:"status"`
-				Message string `json:"message"`
+				Message string `json:"message,omitempty"`
 			} `json:"error"`
 		}{}
 		value.UntrustedNotice = notice
