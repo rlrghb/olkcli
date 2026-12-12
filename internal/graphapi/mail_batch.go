@@ -3,6 +3,7 @@ package graphapi
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 
 	graphcore "github.com/microsoftgraph/msgraph-sdk-go-core"
@@ -14,9 +15,11 @@ import (
 const maxBatchMessages = 20
 
 // GetMessagesBatch fetches several messages in a single Graph $batch round-trip
-// (up to maxBatchMessages), instead of one request each. It is best-effort: an
-// id that fails (not found / no access) is omitted from the result rather than
-// failing the whole call, so a missing id in the output means that fetch failed.
+// (up to maxBatchMessages), instead of one request each. When preference is
+// MessageBodyDefault, item-level not-found / no-access failures (non-401/408/429
+// 4xx) are omitted from the result; request timeouts (408), throttling (429), 5xx server errors,
+// missing step statuses, and decode failures fail the whole call so they are
+// never mistaken for missing messages.
 func (c *Client) GetMessagesBatch(ctx context.Context, target string, ids []string, preference MessageBodyPreference) ([]MailMessage, error) {
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("no message IDs provided")
@@ -68,22 +71,42 @@ func (c *Client) GetMessagesBatch(ctx context.Context, target string, ids []stri
 	}
 
 	out := make([]MailMessage, 0, len(stepIDs))
-	for _, stepID := range stepIDs {
-		if preference != MessageBodyDefault {
-			item := resp.GetResponseById(stepID)
-			if item == nil || item.GetStatus() == nil || *item.GetStatus() >= 400 {
-				return nil, fmt.Errorf("batch message %q did not return a successful provider body response", stepID)
+	for i, stepID := range stepIDs {
+		msgID := ids[i]
+		item := resp.GetResponseById(stepID)
+		if item == nil || item.GetStatus() == nil {
+			return nil, fmt.Errorf("batch message %q (%s): missing response status", msgID, stepID)
+		}
+		status := int(*item.GetStatus())
+		if status == http.StatusTooManyRequests {
+			if retryAfter := batchResponseHeader(item.GetHeaders(), "Retry-After"); len(retryAfter) > 0 && retryAfter[0] != "" {
+				return nil, fmt.Errorf("batch message %q throttled (HTTP %d, Retry-After: %s)", msgID, status, retryAfter[0])
 			}
+			return nil, fmt.Errorf("batch message %q throttled (HTTP %d)", msgID, status)
+		}
+		if status >= http.StatusInternalServerError {
+			return nil, fmt.Errorf("batch message %q failed with server error (HTTP %d)", msgID, status)
+		}
+		if status == http.StatusRequestTimeout {
+			return nil, fmt.Errorf("batch message %q timed out (HTTP %d)", msgID, status)
+		}
+		if status == http.StatusUnauthorized {
+			return nil, fmt.Errorf("batch message %q unauthorized (HTTP %d)", msgID, status)
+		}
+		if status >= http.StatusBadRequest {
+			if preference != MessageBodyDefault {
+				return nil, fmt.Errorf("batch message %q did not return a successful provider body response (HTTP %d)", stepID, status)
+			}
+			continue // best-effort: skip ids that failed (not found / no access)
+		}
+		if preference != MessageBodyDefault {
 			if err := verifyPreferenceApplied(batchResponseHeader(item.GetHeaders(), preferenceAppliedHeader), preference); err != nil {
 				return nil, fmt.Errorf("batch message %q: %w", stepID, err)
 			}
 		}
 		msg, err := graphcore.GetBatchResponseById[models.Messageable](resp, stepID, models.CreateMessageFromDiscriminatorValue)
 		if err != nil {
-			if preference != MessageBodyDefault {
-				return nil, fmt.Errorf("batch message %q: %w", stepID, err)
-			}
-			continue // best-effort: skip ids that failed (not found / no access)
+			return nil, fmt.Errorf("batch message %q: %w", stepID, err)
 		}
 		m := convertMessage(msg)
 		fillBody(&m, msg)
