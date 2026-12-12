@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -39,6 +40,16 @@ func Load() (*Config, error) {
 }
 
 func loadFromDisk() (*Config, error) {
+	dir, fallbackParent := resolveConfigDir()
+	if fallbackParent != "" {
+		if err := validateFallbackDir(fallbackParent, true); err != nil {
+			return nil, err
+		}
+		if err := validateFallbackDir(dir, true); err != nil {
+			return nil, err
+		}
+	}
+
 	cfg := &Config{
 		Clients: make(map[string]Client),
 	}
@@ -168,8 +179,9 @@ func writeConfigLocked(cfg *Config) error {
 	return atomicWriteFile(targetPath, data, 0o600)
 }
 
-// resolveConfigPath resolves symlinks (including dangling symlinks) so atomic
-// writes update the target file rather than replacing a dotfile symlink.
+// resolveConfigPath resolves symlinks (including dangling symlinks and dangling
+// intermediate directory symlinks) so atomic writes update the target file
+// rather than replacing a dotfile symlink.
 func resolveConfigPath(path string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil {
@@ -179,34 +191,73 @@ func resolveConfigPath(path string) (string, error) {
 		return "", err
 	}
 
+	absPath := path
+	if !filepath.IsAbs(absPath) {
+		abs, absErr := filepath.Abs(absPath)
+		if absErr != nil {
+			return "", absErr
+		}
+		absPath = abs
+	}
+
 	const maxSymlinkHops = 255
-	cur := filepath.Clean(path)
-	for hops := 0; hops < maxSymlinkHops; hops++ {
-		info, lstatErr := os.Lstat(cur)
+	vol := filepath.VolumeName(absPath)
+	cur := vol + string(filepath.Separator)
+	parts := splitPathComponents(absPath[len(vol):])
+
+	hops := 0
+	for len(parts) > 0 {
+		part := parts[0]
+		parts = parts[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			cur = filepath.Dir(cur)
+			continue
+		}
+
+		next := filepath.Join(cur, part)
+		info, lstatErr := os.Lstat(next)
 		if lstatErr != nil {
 			if os.IsNotExist(lstatErr) {
-				return cur, nil
+				cur = next
+				continue
 			}
 			return "", lstatErr
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
-			return cur, nil
+			cur = next
+			continue
 		}
 
-		target, readErr := os.Readlink(cur)
+		hops++
+		if hops > maxSymlinkHops {
+			return "", fmt.Errorf("too many levels of symbolic links resolving %s", path)
+		}
+
+		target, readErr := os.Readlink(next)
 		if readErr != nil {
 			return "", readErr
 		}
-		if !filepath.IsAbs(target) {
-			dir := filepath.Dir(cur)
-			if evalDir, dirErr := filepath.EvalSymlinks(dir); dirErr == nil {
-				dir = evalDir
-			}
-			target = filepath.Join(dir, target)
+		if filepath.IsAbs(target) {
+			targetVol := filepath.VolumeName(target)
+			cur = targetVol + string(filepath.Separator)
+			targetParts := splitPathComponents(target[len(targetVol):])
+			parts = append(targetParts, parts...)
+		} else {
+			targetParts := splitPathComponents(target)
+			parts = append(targetParts, parts...)
 		}
-		cur = filepath.Clean(target)
 	}
-	return "", fmt.Errorf("too many levels of symbolic links resolving %s", path)
+
+	return cur, nil
+}
+
+func splitPathComponents(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool {
+		return r == filepath.Separator || r == '/'
+	})
 }
 
 // atomicWriteFile writes data to a temp file then renames it to the target path,

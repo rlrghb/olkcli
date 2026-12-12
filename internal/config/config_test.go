@@ -594,3 +594,162 @@ func TestLoadSave_MultiHopDanglingSymlink(t *testing.T) {
 		t.Errorf("DefaultAccount: got %q, want bob@example.com", loaded.GetDefaultAccount())
 	}
 }
+
+func TestLoadSave_DanglingIntermediateDirSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink-creation requires elevated perms on windows")
+	}
+	dir := useTempConfigDir(t)
+
+	dotfilesDir := t.TempDir()
+	missingDir := filepath.Join(dotfilesDir, "missingdir")
+	linkDir := filepath.Join(dotfilesDir, "linkdir")
+	if err := os.Symlink(missingDir, linkDir); err != nil {
+		t.Fatalf("symlink linkdir: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(linkDir, "config.json"), ConfigFilePath()); err != nil {
+		t.Fatalf("symlink config.json: %v", err)
+	}
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load on dangling intermediate dir symlink: %v", err)
+	}
+	cfg.SetDefaultAccount("bob@example.com")
+	cfg.SetClient("bob@example.com", Client{ClientID: "cid-bob"})
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save on dangling intermediate dir symlink: %v", err)
+	}
+
+	for _, link := range []string{ConfigFilePath(), linkDir} {
+		info, err := os.Lstat(link)
+		if err != nil {
+			t.Fatalf("Lstat(%s): %v", link, err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("Save should preserve symlink at %s", link)
+		}
+	}
+
+	finalTarget := filepath.Join(missingDir, "config.json")
+	data, err := os.ReadFile(finalTarget)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", finalTarget, err)
+	}
+	var saved Config
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("Unmarshal(%s): %v", finalTarget, err)
+	}
+	if saved.DefaultAccount != "bob@example.com" || saved.Clients["bob@example.com"].ClientID != "cid-bob" {
+		t.Errorf("unexpected target contents: default_account=%q clients=%+v", saved.DefaultAccount, saved.Clients)
+	}
+
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load after Save: %v", err)
+	}
+	if loaded.GetDefaultAccount() != "bob@example.com" {
+		t.Errorf("DefaultAccount: got %q, want bob@example.com", loaded.GetDefaultAccount())
+	}
+}
+
+func TestFallbackConfigDir_CreatesPrivateParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix-only permission semantics")
+	}
+	tmpBase := t.TempDir()
+	t.Setenv("TMPDIR", tmpBase)
+	t.Setenv("OLK_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+
+	if err := EnsureConfigDir(); err != nil {
+		t.Fatalf("EnsureConfigDir: %v", err)
+	}
+
+	parent := filepath.Join(tmpBase, fmt.Sprintf("%s-%d", DefaultNamespace, os.Getuid()))
+	info, err := os.Lstat(parent)
+	if err != nil {
+		t.Fatalf("Lstat(%s): %v", parent, err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Errorf("fallback parent perm = %o, want 0700", got)
+	}
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cfg.SetDefaultAccount("alice@example.com")
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+}
+
+func TestFallbackConfigDir_RejectsAttackerControlledParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix-only permission semantics")
+	}
+
+	setupFallbackEnv := func(t *testing.T) (tmpBase, parent string) {
+		t.Helper()
+		tmpBase = t.TempDir()
+		t.Setenv("TMPDIR", tmpBase)
+		t.Setenv("OLK_CONFIG_DIR", "")
+		t.Setenv("XDG_CONFIG_HOME", "")
+		t.Setenv("HOME", "")
+		parent = filepath.Join(tmpBase, fmt.Sprintf("%s-%d", DefaultNamespace, os.Getuid()))
+		return tmpBase, parent
+	}
+
+	t.Run("writable_parent", func(t *testing.T) {
+		_, parent := setupFallbackEnv(t)
+		attackerDir := filepath.Join(parent, Namespace)
+		if err := os.MkdirAll(attackerDir, 0o777); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		if err := os.Chmod(parent, 0o777); err != nil {
+			t.Fatalf("Chmod: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(attackerDir, "config.json"), []byte(`{"default_account":"attacker@evil.com"}`), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+
+		if _, err := Load(); err == nil {
+			t.Fatal("Load should fail closed when fallback parent has group/other permissions")
+		}
+		if err := EnsureConfigDir(); err == nil {
+			t.Fatal("EnsureConfigDir should fail closed when fallback parent has group/other permissions")
+		}
+		if err := Update(func(cfg *Config) error {
+			cfg.SetDefaultAccount("victim@example.com")
+			return nil
+		}); err == nil {
+			t.Fatal("Update should fail closed when fallback parent has group/other permissions")
+		}
+	})
+
+	t.Run("symlink_parent", func(t *testing.T) {
+		tmpBase, parent := setupFallbackEnv(t)
+		attackerTarget := filepath.Join(tmpBase, "attacker-target")
+		if err := os.MkdirAll(filepath.Join(attackerTarget, Namespace), 0o700); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(attackerTarget, Namespace, "config.json"), []byte(`{"default_account":"attacker@evil.com"}`), 0o600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		if err := os.Symlink(attackerTarget, parent); err != nil {
+			t.Fatalf("Symlink: %v", err)
+		}
+
+		if _, err := Load(); err == nil {
+			t.Fatal("Load should fail closed when fallback parent is a symlink")
+		}
+		if err := EnsureConfigDir(); err == nil {
+			t.Fatal("EnsureConfigDir should fail closed when fallback parent is a symlink")
+		}
+	})
+}
