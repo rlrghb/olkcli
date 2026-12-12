@@ -129,7 +129,7 @@ type RunContext struct {
 	transferCtx context.Context
 	// signalCtx, when non-nil, carries OS signal cancellation (SIGINT/SIGTERM)
 	// without the per-command request timeout.
-	signalCtx context.Context
+	signalCtx   context.Context
 	client      *graphapi.Client
 	store       secrets.Store
 	cfg         *config.Config
