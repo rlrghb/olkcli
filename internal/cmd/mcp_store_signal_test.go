@@ -21,7 +21,7 @@ type signalPromptStore struct {
 }
 
 func (s *signalPromptStore) Get(string) (string, error) {
-	if err := os.WriteFile(s.ready, []byte("ready"), 0600); err != nil {
+	if err := os.WriteFile(s.ready, []byte("ready"), 0o600); err != nil {
 		return "", err
 	}
 	<-s.ctx.Done()

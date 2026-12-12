@@ -114,7 +114,6 @@ func NewKeyringStoreContext(ctx context.Context) (*KeyringStore, error) {
 	// Validate the fallback directory before creating the keyring directory.
 	if err := config.EnsureConfigDir(); err != nil {
 		return nil, fmt.Errorf("ensuring config directory: %w", err)
-
 	}
 	// Pre-create keyring fallback directory with restrictive permissions
 	// to prevent other users from reading tokens on multi-user systems.
