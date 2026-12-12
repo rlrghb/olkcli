@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"sort"
@@ -142,21 +143,22 @@ type mcpConfig struct {
 // they veto, so this is the second layer: should a tool ever be registered in
 // error, the graphapi guard still refuses the call.
 type callEnv struct {
-	mailbox      string       // --mailbox: default target for mailbox-aware tools
-	account      string       // --account: which signed-in identity to use
-	timeout      int          // --timeout: per-call ceiling, in seconds
-	noWrite      bool         // --no-write
-	noSend       bool         // --no-send
-	verbose      bool         // --verbose: log Graph requests, Authorization redacted
-	dryRun       bool         // --dry-run: describe the mutation instead of making it
-	concise      bool         // --concise: drop large free-text fields from JSON
-	resultsOnly  bool         // --results-only: emit the results array alone
-	immutableIDs bool         // --immutable-ids: request move-stable Outlook IDs
-	timezone     string       // --tz: IANA zone for displayed times
-	selectFields SelectFields // --select: field projection
-	allowMailbox []string     // --allow-mailbox: mailboxes an agent may name per call
-	saves        *saveScope   // --download-dir: where a call may write files; nil refuses all
-	cache        *mcpCache    // shared store, config, and Graph client across tool calls
+	signalCtx    context.Context // server lifetime; shared stores must outlive individual calls
+	mailbox      string          // --mailbox: default target for mailbox-aware tools
+	account      string          // --account: which signed-in identity to use
+	timeout      int             // --timeout: per-call ceiling, in seconds
+	noWrite      bool            // --no-write
+	noSend       bool            // --no-send
+	verbose      bool            // --verbose: log Graph requests, Authorization redacted
+	dryRun       bool            // --dry-run: describe the mutation instead of making it
+	concise      bool            // --concise: drop large free-text fields from JSON
+	resultsOnly  bool            // --results-only: emit the results array alone
+	immutableIDs bool            // --immutable-ids: request move-stable Outlook IDs
+	timezone     string          // --tz: IANA zone for displayed times
+	selectFields SelectFields    // --select: field projection
+	allowMailbox []string        // --allow-mailbox: mailboxes an agent may name per call
+	saves        *saveScope      // --download-dir: where a call may write files; nil refuses all
+	cache        *mcpCache       // shared store, config, and Graph client across tool calls
 }
 
 // savesEnabled reports whether tool calls may write local files.

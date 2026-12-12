@@ -123,6 +123,7 @@ func (c *MCPCmd) Run(ctx *RunContext) error {
 		defer func() { _ = saves.root.Close() }()
 	}
 	env := launchEnv(flags, mailbox, allowMailbox)
+	env.signalCtx = runCtx
 	env.saves = saves
 	srv, _, err := buildMCPServer(&mcpConfig{
 		allowWrite:       resolveAllowList(c.AllowWrite, writeToolNames(), "--allow-write"),

@@ -217,6 +217,10 @@ func (r *RunContext) bodyOrStdin(body string) (string, error) {
 	}
 }
 
+var newKeyringStore = func(ctx context.Context) (secrets.Store, error) {
+	return secrets.NewKeyringStoreContext(ctx)
+}
+
 // Store returns the keyring store, initializing if needed
 func (r *RunContext) Store() (secrets.Store, error) {
 	if r.store != nil {
@@ -237,7 +241,7 @@ func (r *RunContext) Store() (secrets.Store, error) {
 	if storeCtx == nil {
 		storeCtx = context.Background()
 	}
-	store, err := secrets.NewKeyringStoreContext(storeCtx)
+	store, err := newKeyringStore(storeCtx)
 	if err != nil {
 		return nil, fmt.Errorf("initializing keyring: %w", err)
 	}
