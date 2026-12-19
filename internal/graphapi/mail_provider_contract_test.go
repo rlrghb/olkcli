@@ -10,7 +10,6 @@ import (
 )
 
 func TestGetMessagePreservesAllRecipientClasses(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{
 			"id":"message-id",
@@ -48,7 +47,6 @@ func TestGetMessagePreservesAllRecipientClasses(t *testing.T) {
 }
 
 func TestGetWellKnownMailFolderUsesCanonicalDelegatedRoute(t *testing.T) {
-	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -71,7 +69,6 @@ func TestGetWellKnownMailFolderUsesCanonicalDelegatedRoute(t *testing.T) {
 }
 
 func TestGetWellKnownMailFolderRejectsUnsupportedNameBeforeRequest(t *testing.T) {
-	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -91,7 +88,6 @@ func TestGetWellKnownMailFolderRejectsUnsupportedNameBeforeRequest(t *testing.T)
 }
 
 func TestGetWellKnownMailFolderRejectsMissingProviderID(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{"displayName":"Archive"}`)
 	})
@@ -106,7 +102,6 @@ func TestGetWellKnownMailFolderRejectsMissingProviderID(t *testing.T) {
 }
 
 func TestMoveMessageRequiresProviderDestinationID(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if got := path.Base(req.URL.Path); got != "move" {
 			t.Errorf("request path = %q, want move action", req.URL.Path)
@@ -124,7 +119,6 @@ func TestMoveMessageRequiresProviderDestinationID(t *testing.T) {
 }
 
 func TestImmutableMessageIDsCoverPagingReadAndMove(t *testing.T) {
-	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -188,7 +182,6 @@ func TestImmutableMessageIDsCoverPagingReadAndMove(t *testing.T) {
 }
 
 func TestImmutableMessageIDsRemainExplicitOptIn(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if got := req.Header.Values("Prefer"); len(got) != 0 {
 			t.Errorf("Prefer = %q, want no immutable ID without opt-in", got)

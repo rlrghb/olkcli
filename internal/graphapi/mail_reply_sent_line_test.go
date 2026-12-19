@@ -16,7 +16,6 @@ const quotedReplyBody = `<html><body><div>Hi</div><hr><div id="divRplyFwdMsg" di
 	`</body></html>`
 
 func TestRewriteQuotedSentLineRewritesOnlyTheOutermostHeader(t *testing.T) {
-	t.Parallel()
 	london, err := time.LoadLocation("Europe/London")
 	if err != nil {
 		t.Fatalf("load Europe/London: %v", err)
@@ -36,7 +35,6 @@ func TestRewriteQuotedSentLineRewritesOnlyTheOutermostHeader(t *testing.T) {
 }
 
 func TestRewriteQuotedSentLineLeavesBodyAloneWhenNothingToRewrite(t *testing.T) {
-	t.Parallel()
 	sent := time.Date(2026, time.September, 14, 7, 45, 15, 0, time.UTC)
 	tests := []struct {
 		name string
@@ -69,7 +67,6 @@ func quotedReplyDraftResponse(req *http.Request) *http.Response {
 }
 
 func TestCreateReplyDraftWithoutAQuoteLocationKeepsGraphsSentLine(t *testing.T) {
-	t.Parallel()
 	calls := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		calls++
@@ -96,7 +93,6 @@ func TestCreateReplyDraftWithoutAQuoteLocationKeepsGraphsSentLine(t *testing.T) 
 }
 
 func TestCreateReplyDraftDeletesTheDraftWhenTheSentTimeCannotBeRead(t *testing.T) {
-	t.Parallel()
 	var deleted bool
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		switch req.Method {
@@ -131,7 +127,6 @@ func TestCreateReplyDraftDeletesTheDraftWhenTheSentTimeCannotBeRead(t *testing.T
 var quotedReplyBodyJSON, _ = json.Marshal(quotedReplyBody)
 
 func TestCreateReplyDraftDeletesTheDraftWhenGraphOmitsTheSentTime(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		original func(*http.Request) *http.Response

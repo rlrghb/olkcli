@@ -11,7 +11,6 @@ import (
 // reach Graph when attendees would be notified. The fake records every request
 // past the lookup.
 func TestNoSendGuardsEventChangesThatNotifyAttendees(t *testing.T) {
-	t.Parallel()
 	const attendee = `[{"emailAddress":{"address":"a@example.com"}}]`
 	for _, tc := range []struct {
 		name    string
@@ -85,7 +84,6 @@ func TestNoSendGuardsEventChangesThatNotifyAttendees(t *testing.T) {
 
 // Without --no-send no lookup is made.
 func TestEventChangesSkipTheLookupWhenSendingIsAllowed(t *testing.T) {
-	t.Parallel()
 	c := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.Method == http.MethodGet {
 			t.Errorf("unexpected lookup %s", req.URL)

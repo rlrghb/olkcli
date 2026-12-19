@@ -8,7 +8,6 @@ import (
 )
 
 func TestMailAttachmentsAddressTheTargetMailbox(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		target    string

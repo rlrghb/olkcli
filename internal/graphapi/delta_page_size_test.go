@@ -10,7 +10,6 @@ import (
 )
 
 func TestDeltaPageSizePreference(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, resource := range []struct {

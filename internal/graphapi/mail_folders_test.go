@@ -13,7 +13,6 @@ import (
 )
 
 func TestListMailFoldersTraversesVisibleChildren(t *testing.T) {
-	t.Parallel()
 	requests := make([]string, 0, 3)
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests = append(requests, req.URL.Path)
@@ -60,7 +59,6 @@ func TestListMailFoldersTraversesVisibleChildren(t *testing.T) {
 }
 
 func TestListMailFoldersFetchesSiblingLevelsConcurrently(t *testing.T) {
-	t.Parallel()
 	var level1InFlight atomic.Int32
 	level1Ready := make(chan struct{})
 	var level1Once sync.Once
@@ -130,7 +128,6 @@ func TestListMailFoldersFetchesSiblingLevelsConcurrently(t *testing.T) {
 }
 
 func TestListMailFoldersCancelsSiblingsOnError(t *testing.T) {
-	t.Parallel()
 	bEntered := make(chan struct{})
 	var bOnce sync.Once
 	siblingCanceled := make(chan struct{})
@@ -180,7 +177,6 @@ func TestListMailFoldersCancelsSiblingsOnError(t *testing.T) {
 }
 
 func TestListMailFoldersFollowsRootContinuation(t *testing.T) {
-	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -207,7 +203,6 @@ func TestListMailFoldersFollowsRootContinuation(t *testing.T) {
 }
 
 func TestResolveMailFolderPathWalksDelegatedMailboxAndChildPages(t *testing.T) {
-	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -244,7 +239,6 @@ func TestResolveMailFolderPathWalksDelegatedMailboxAndChildPages(t *testing.T) {
 }
 
 func TestResolveMailFolderPathPreservesSlashBearingGraphID(t *testing.T) {
-	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -265,7 +259,6 @@ func TestResolveMailFolderPathPreservesSlashBearingGraphID(t *testing.T) {
 }
 
 func TestResolveMailFolderPathRejectsMissingAndAmbiguousComponents(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		children string
@@ -304,7 +297,6 @@ func TestResolveMailFolderPathRejectsMissingAndAmbiguousComponents(t *testing.T)
 }
 
 func TestValidateGraphContinuationAllowsMailFolderCollections(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		url   string
@@ -337,7 +329,6 @@ func TestValidateGraphContinuationAllowsMailFolderCollections(t *testing.T) {
 // mailbox and still reports success, so the request path is asserted in both
 // directions for each of the three writes.
 func TestMailFolderWritesAddressTheRequestedMailbox(t *testing.T) {
-	t.Parallel()
 	const delegated = "/v1.0/users/shared@example.com"
 	tests := []struct {
 		name       string
@@ -437,7 +428,6 @@ func TestMailFolderWritesAddressTheRequestedMailbox(t *testing.T) {
 }
 
 func TestCreateMailFolderReturnsParent(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{"id":"folder-id","displayName":"Projects","parentFolderId":"year-id"}`)
 	})
@@ -453,7 +443,6 @@ func TestCreateMailFolderReturnsParent(t *testing.T) {
 // A refused folder write in another mailbox names the mailbox and the grants a
 // folder write needs, which are not the sending ones.
 func TestMailFolderWritesInSharedMailboxExplainRefusal(t *testing.T) {
-	t.Parallel()
 	code, message := "ErrorAccessDenied", "Access is denied. Check credentials and try again."
 	tests := []struct {
 		name   string
@@ -498,7 +487,6 @@ func TestMailFolderWritesInSharedMailboxExplainRefusal(t *testing.T) {
 }
 
 func TestRenameAndDeleteMailFolderRefuseWellKnownFolders(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		t.Fatalf("unexpected Graph request: %s %s", req.Method, req.URL)
 		return nil

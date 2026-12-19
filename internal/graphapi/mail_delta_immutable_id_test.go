@@ -9,7 +9,6 @@ import (
 )
 
 func TestMailDeltaImmutableIDs(t *testing.T) {
-	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		for _, target := range []string{"", "shared@example.com"} {
 			for _, top := range []int32{0, 500} {

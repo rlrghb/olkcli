@@ -14,7 +14,6 @@ import (
 // The category value was observed on a controlled real message. IDs and routes
 // are sanitized; this models provider selection, not a captured HTTP response.
 func TestMessageDetailReadsPreserveSelectedCategories(t *testing.T) {
-	t.Parallel()
 	for _, target := range []string{"", "shared@example.com"} {
 		for _, batch := range []bool{false, true} {
 			for _, categorized := range []bool{true, false} {

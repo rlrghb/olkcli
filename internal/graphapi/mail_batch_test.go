@@ -14,7 +14,6 @@ import (
 // so a zero Client (nil inner) is sufficient.
 
 func TestGetMessagesBatch_Validation(t *testing.T) {
-	t.Parallel()
 	c := &Client{}
 	ctx := context.Background()
 
@@ -34,7 +33,6 @@ func TestGetMessagesBatch_Validation(t *testing.T) {
 }
 
 func TestListThread_Validation(t *testing.T) {
-	t.Parallel()
 	c := &Client{}
 	if _, err := c.ListThread(context.Background(), "", "", 50, MessageBodyDefault); err == nil {
 		t.Error("expected error for empty conversation id")
@@ -67,7 +65,6 @@ func decodeBatchRequestIDs(t *testing.T, req *http.Request) []string {
 }
 
 func TestGetMessagesBatch_FailsOnThrottledStep(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
 		if len(stepIDs) != 2 {
@@ -94,7 +91,6 @@ func TestGetMessagesBatch_FailsOnThrottledStep(t *testing.T) {
 }
 
 func TestGetMessagesBatch_FailsOnServerErrorStep(t *testing.T) {
-	t.Parallel()
 	for _, status := range []int{
 		http.StatusInternalServerError,
 		http.StatusBadGateway,
@@ -130,7 +126,6 @@ func TestGetMessagesBatch_FailsOnServerErrorStep(t *testing.T) {
 }
 
 func TestGetMessagesBatch_FailsOnMissingStepResponse(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
 		if len(stepIDs) != 2 {
@@ -151,7 +146,6 @@ func TestGetMessagesBatch_FailsOnMissingStepResponse(t *testing.T) {
 }
 
 func TestGetMessagesBatch_FailsOnTimeoutStep(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
 		if len(stepIDs) != 2 {
@@ -178,7 +172,6 @@ func TestGetMessagesBatch_FailsOnTimeoutStep(t *testing.T) {
 }
 
 func TestGetMessagesBatch_FailsOnUnauthorizedStep(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
 		return graphJSONResponse(req, fmt.Sprintf(`{"responses":[
@@ -197,7 +190,6 @@ func TestGetMessagesBatch_FailsOnUnauthorizedStep(t *testing.T) {
 }
 
 func TestGetMessagesBatch_SkipsNotFoundAndForbiddenSteps(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
 		if len(stepIDs) != 3 {
@@ -220,7 +212,6 @@ func TestGetMessagesBatch_SkipsNotFoundAndForbiddenSteps(t *testing.T) {
 }
 
 func TestGetMessagesBatch_FailsWhenAllStepsNotFound(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
 		return graphJSONResponse(req, fmt.Sprintf(`{"responses":[
@@ -239,7 +230,6 @@ func TestGetMessagesBatch_FailsWhenAllStepsNotFound(t *testing.T) {
 }
 
 func TestGetMessagesBatch_FailsOnThrottledStepWithBodyPreference(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		stepIDs := decodeBatchRequestIDs(t, req)
 		return graphJSONResponse(req, fmt.Sprintf(`{"responses":[

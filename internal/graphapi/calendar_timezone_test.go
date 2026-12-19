@@ -13,7 +13,6 @@ import (
 )
 
 func TestCalendarOriginalTimeZones(t *testing.T) {
-	t.Parallel()
 	const event = `{"id":"event-id","originalStartTimeZone":"Pacific Standard Time","originalEndTimeZone":"tzone://Microsoft/Custom"}`
 	start := time.Date(2030, 1, 15, 0, 0, 0, 0, time.UTC)
 	for _, mode := range []string{"get", "view", "named view", "delta"} {
@@ -92,7 +91,6 @@ func TestCalendarOriginalTimeZones(t *testing.T) {
 }
 
 func TestCalendarOriginalTimeZonesOmittedWhenMissing(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{"id":"event-id","originalStartTimeZone":null}`)
 	})

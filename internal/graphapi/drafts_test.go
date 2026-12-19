@@ -9,7 +9,6 @@ import (
 )
 
 func TestListDraftsReportsEveryRecipientList(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		wantPath := "/v1.0/users/team@example.com/mailFolders/drafts/messages"
 		if req.Method != http.MethodGet || req.URL.Path != wantPath {

@@ -14,7 +14,6 @@ import (
 // Honor $select like the provider: a conversion-only fixture that always
 // supplies replyTo can hide a missing field in the outbound request.
 func TestMessageDetailReadsPreserveSelectedReplyTo(t *testing.T) {
-	t.Parallel()
 	for _, target := range []string{"", "shared@example.com"} {
 		for _, batch := range []bool{false, true} {
 			name := "get/" + target

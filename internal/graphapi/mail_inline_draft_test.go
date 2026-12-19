@@ -10,7 +10,6 @@ import (
 )
 
 func TestCreateReplyDraftAddsInlineImagesInOrder(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		target       string
@@ -92,7 +91,6 @@ func TestCreateReplyDraftAddsInlineImagesInOrder(t *testing.T) {
 }
 
 func TestCreateStandaloneDraftAddsMultipleInlineImages(t *testing.T) {
-	t.Parallel()
 	attachments := []InlineAttachmentInput{
 		{ContentID: "logo", Name: "logo.png", ContentType: "image/png", Content: []byte("logo")},
 		{ContentID: "steps", Name: "steps.jpg", ContentType: "image/jpeg", Content: []byte("steps")},
@@ -145,7 +143,6 @@ func TestCreateStandaloneDraftAddsMultipleInlineImages(t *testing.T) {
 }
 
 func TestCreateStandaloneDraftInlineOwnMailboxIsAllowedByNoSend(t *testing.T) {
-	t.Parallel()
 	attachment := InlineAttachmentInput{
 		ContentID: "logo", Name: "logo.png", ContentType: "image/png", Content: []byte("logo"),
 	}
@@ -180,7 +177,6 @@ func TestCreateStandaloneDraftInlineOwnMailboxIsAllowedByNoSend(t *testing.T) {
 }
 
 func TestCreateDraftValidatesInlineImagesBeforeGraph(t *testing.T) {
-	t.Parallel()
 	calls := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		calls++
@@ -201,7 +197,6 @@ func TestCreateDraftValidatesInlineImagesBeforeGraph(t *testing.T) {
 }
 
 func TestCreateReplyDraftCleansUpAfterPostCreationFailure(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		attachment bool
@@ -252,7 +247,6 @@ func TestCreateReplyDraftCleansUpAfterPostCreationFailure(t *testing.T) {
 }
 
 func TestCreateStandaloneDraftCleansUpAfterInlineAttachmentFailure(t *testing.T) {
-	t.Parallel()
 	calls := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		calls++
@@ -281,7 +275,6 @@ func TestCreateStandaloneDraftCleansUpAfterInlineAttachmentFailure(t *testing.T)
 }
 
 func TestCreateReplyDraftCleanupFailureReportsSurvivingDraftAndPreservesCause(t *testing.T) {
-	t.Parallel()
 	calls := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		calls++
@@ -314,7 +307,6 @@ func TestCreateReplyDraftCleanupFailureReportsSurvivingDraftAndPreservesCause(t 
 }
 
 func TestCreateReplyDraftFailsClosedWhenGeneratedBodyHasNoBodyElement(t *testing.T) {
-	t.Parallel()
 	calls := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		calls++
@@ -341,7 +333,6 @@ func TestCreateReplyDraftFailsClosedWhenGeneratedBodyHasNoBodyElement(t *testing
 }
 
 func TestHTMLBodyStartTagEnd(t *testing.T) {
-	t.Parallel()
 	document := `<!doctype html><!-- <body>fake</body> --><html><head><style>.x:after{content:"<body>"}</style><script>const x = "<body>";</script></head><BODY data-note="1 > 0"><div>quote</div></BODY></html>`
 	index, ok := htmlBodyStartTagEnd(document)
 	if !ok {

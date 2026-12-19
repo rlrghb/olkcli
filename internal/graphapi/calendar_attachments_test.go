@@ -9,7 +9,6 @@ import (
 )
 
 func TestCalendarAttachmentLifecycleUsesEventRoute(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		switch req.Method {
 		case http.MethodGet:
@@ -59,7 +58,6 @@ func TestCalendarAttachmentLifecycleUsesEventRoute(t *testing.T) {
 }
 
 func TestUploadCalendarAttachmentRejectsThreeMBFile(t *testing.T) {
-	t.Parallel()
 	client := &Client{noWrite: false}
 	_, err := client.UploadCalendarAttachment(context.Background(), "", "event-id", "large.bin", "application/octet-stream", make([]byte, MaxCalendarAttachmentBytes))
 	if err == nil || !strings.Contains(err.Error(), "under 3 MB") {

@@ -17,7 +17,6 @@ const generatedReplyRecipients = `"toRecipients":[{"emailAddress":{"address":"pe
 const generatedReplyHTML = `<html><head><style>.x{color:red}</style></head><body class="reply"><div id="quoted">Original quoted history</div></body></html>`
 
 func TestCreateReplyDraftRoutesFormatsAndPreservesHistory(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		target   string
@@ -134,7 +133,6 @@ func TestCreateReplyDraftRoutesFormatsAndPreservesHistory(t *testing.T) {
 }
 
 func TestCreateReplyDraftNormalizesGraphReplySubjectForHTML(t *testing.T) {
-	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		switch req.Method {
 		case http.MethodPost:
@@ -174,7 +172,6 @@ func TestCreateReplyDraftNormalizesGraphReplySubjectForHTML(t *testing.T) {
 }
 
 func TestCreateReplyDraftFetchesGeneratedHTMLWhenActionOmitsBody(t *testing.T) {
-	t.Parallel()
 	wantBody := strings.Replace(generatedReplyHTML, `<body class="reply">`, `<body class="reply"><p>Thanks</p>`, 1)
 	var requests []string
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
@@ -220,7 +217,6 @@ func TestCreateReplyDraftFetchesGeneratedHTMLWhenActionOmitsBody(t *testing.T) {
 }
 
 func TestCreateReplyDraftValidatesBeforeGraph(t *testing.T) {
-	t.Parallel()
 	validAttachment := InlineAttachmentInput{
 		ContentID: "image-one", Name: "image.png", ContentType: "image/png", Content: []byte("image"),
 	}
@@ -262,7 +258,6 @@ func TestCreateReplyDraftValidatesBeforeGraph(t *testing.T) {
 }
 
 func TestCreateReplyDraftCapabilityGuards(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	opts := &CreateReplyDraftOptions{Body: "Thanks"}
 
@@ -290,7 +285,6 @@ func TestCreateReplyDraftCapabilityGuards(t *testing.T) {
 }
 
 func TestCreateReplyDraftRejectsInvalidIDBeforeGraph(t *testing.T) {
-	t.Parallel()
 	client := &Client{}
 	_, err := client.CreateReplyDraft(context.Background(), "team@example.com", "", &CreateReplyDraftOptions{Body: "Thanks"})
 	if err == nil || !strings.Contains(err.Error(), "message ID") {
@@ -299,7 +293,6 @@ func TestCreateReplyDraftRejectsInvalidIDBeforeGraph(t *testing.T) {
 }
 
 func TestCreateReplyDraftDelegatedErrors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		code       string
@@ -414,7 +407,6 @@ func replyDraftNoContentResponse(req *http.Request) *http.Response {
 }
 
 func TestCreateReplyDraftReportsRecipientsFromThePatchedDraft(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		patched string
