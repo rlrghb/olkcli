@@ -9,6 +9,7 @@ import (
 )
 
 func TestNewPrinter_FormatDispatch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		json       bool
@@ -31,6 +32,7 @@ func TestNewPrinter_FormatDispatch(t *testing.T) {
 }
 
 func TestPrintJSON_Envelope(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &Printer{Format: FormatJSON, Writer: &buf, Timezone: "America/New_York"}
 	results := []map[string]string{{"id": "1"}, {"id": "2"}}
@@ -54,6 +56,7 @@ func TestPrintJSON_Envelope(t *testing.T) {
 }
 
 func TestPrintJSON_ResultsOnly(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &Printer{Format: FormatJSON, Writer: &buf, ResultsOnly: true}
 	results := []int{1, 2, 3}
@@ -73,6 +76,7 @@ func TestPrintJSON_ResultsOnly(t *testing.T) {
 }
 
 func TestPrintPlain_TSVNoHeaders(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &Printer{Format: FormatPlain, Writer: &buf}
 	headers := []string{"id", "subject"}
@@ -90,6 +94,7 @@ func TestPrintPlain_TSVNoHeaders(t *testing.T) {
 }
 
 func TestPrintTable_IncludesHeaders(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &Printer{Format: FormatTable, Writer: &buf}
 	if err := p.PrintTable([]string{"id", "subject"}, [][]string{{"1", "hi"}}); err != nil {
@@ -104,6 +109,7 @@ func TestPrintTable_IncludesHeaders(t *testing.T) {
 }
 
 func TestFieldSelection_CaseInsensitive(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &Printer{Format: FormatPlain, Writer: &buf, Select: "SUBJECT, id"}
 	headers := []string{"id", "subject", "from"}
@@ -118,6 +124,7 @@ func TestFieldSelection_CaseInsensitive(t *testing.T) {
 }
 
 func TestFieldSelection_UnknownFieldIgnored(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	p := &Printer{Format: FormatPlain, Writer: &buf, Select: "nope,id"}
 	headers := []string{"id", "subject"}
@@ -132,6 +139,7 @@ func TestFieldSelection_UnknownFieldIgnored(t *testing.T) {
 }
 
 func TestPrint_Dispatches(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		format Format
@@ -156,6 +164,7 @@ func TestPrint_Dispatches(t *testing.T) {
 }
 
 func TestSanitize(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, in, want string
 	}{
@@ -177,6 +186,7 @@ func TestSanitize(t *testing.T) {
 }
 
 func TestSanitizeMultiline_PreservesNewlinesAndTabs(t *testing.T) {
+	t.Parallel()
 	in := "line1\nline2\tcol2\x00\x07"
 	want := "line1\nline2\tcol2"
 	if got := SanitizeMultiline(in); got != want {
@@ -185,6 +195,7 @@ func TestSanitizeMultiline_PreservesNewlinesAndTabs(t *testing.T) {
 }
 
 func TestTruncate(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		in   string
@@ -208,6 +219,7 @@ func TestTruncate(t *testing.T) {
 }
 
 func TestConvertTime(t *testing.T) {
+	t.Parallel()
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Skipf("America/New_York unavailable: %v", err)
