@@ -59,6 +59,7 @@ func buildBindings(t *testing.T, writes ...string) map[string]*toolBinding {
 }
 
 func TestCuratedRegistry_DefaultIsReadOnly(t *testing.T) {
+	t.Parallel()
 	def := buildBindings(t) // no writes named
 
 	for _, name := range []string{"mail_list", "mail_get", "mail_search", "calendar_events", "whoami", "version"} {
@@ -80,6 +81,7 @@ func TestCuratedRegistry_DefaultIsReadOnly(t *testing.T) {
 }
 
 func TestCuratedRegistry_AllowWriteIsPerTool(t *testing.T) {
+	t.Parallel()
 	// Naming one write exposes only that one — not the other.
 	one := buildBindings(t, "mail_drafts_create")
 	if _, ok := one["mail_drafts_create"]; !ok {
@@ -106,6 +108,7 @@ func TestCuratedRegistry_AllowWriteIsPerTool(t *testing.T) {
 // particular a send (mail_send) or destructive (mail_delete) tool never appears
 // by default or under --allow-write.
 func TestCuratedRegistry_TierGating(t *testing.T) {
+	t.Parallel()
 	// Default: only reads; no mutation of any kind.
 	def := buildBindings(t)
 	for name, b := range def {
@@ -149,6 +152,7 @@ func TestCuratedRegistry_TierGating(t *testing.T) {
 // TestCuratedRegistry_GuardsVetoExposure verifies --no-send / --no-write hide
 // mutating tools even when explicitly named (the capability guard wins).
 func TestCuratedRegistry_GuardsVetoExposure(t *testing.T) {
+	t.Parallel()
 	// --no-send hides send tools even if named (safe writes still allowed).
 	ns := bindingsMap(t, &mcpConfig{
 		noSend:     true,
@@ -179,6 +183,7 @@ func TestCuratedRegistry_GuardsVetoExposure(t *testing.T) {
 // TestCuratedToolsResolve ensures every curated path maps to a real leaf command
 // (catches drift if a command is renamed). buildMCPServer errors otherwise.
 func TestCuratedToolsResolve(t *testing.T) {
+	t.Parallel()
 	// Expose every curated tool (all tiers named) so resolution covers them all.
 	if _, _, err := buildMCPServer(&mcpConfig{
 		allowWrite:       writeToolNames(),
@@ -190,6 +195,7 @@ func TestCuratedToolsResolve(t *testing.T) {
 }
 
 func TestCommandAllowed_FiltersRegistry(t *testing.T) {
+	t.Parallel()
 	// Only allow mail.list exactly; the registry should shrink to that one tool.
 	_, bindings, err := buildMCPServer(&mcpConfig{
 		allowed: func(path []string) bool {
@@ -209,6 +215,7 @@ func TestCommandAllowed_FiltersRegistry(t *testing.T) {
 }
 
 func TestFlagSchema_MailList(t *testing.T) {
+	t.Parallel()
 	schema := flagSchema(leafByPath(t, "mail", "list"))
 	if schema.Type != "object" {
 		t.Fatalf("schema type = %q, want object", schema.Type)
@@ -227,6 +234,7 @@ func TestFlagSchema_MailList(t *testing.T) {
 }
 
 func TestFlagSchema_RequiredPositional(t *testing.T) {
+	t.Parallel()
 	schema := flagSchema(leafByPath(t, "mail", "get"))
 	if !contains(schema.Required, "id") {
 		t.Errorf("mail_get schema Required = %v, want it to include \"id\"", schema.Required)
@@ -237,6 +245,7 @@ func TestFlagSchema_RequiredPositional(t *testing.T) {
 }
 
 func TestFlagSchema_Enum(t *testing.T) {
+	t.Parallel()
 	// drive share is not curated, but flagSchema works on any node.
 	schema := flagSchema(leafByPath(t, "drive", "share"))
 	prop, ok := schema.Properties["type"]
@@ -267,6 +276,7 @@ func enumContains(s *jsonschema.Schema, want string) bool {
 }
 
 func TestToolSchema_ConciseInjectedForReadOnly(t *testing.T) {
+	t.Parallel()
 	read := &toolBinding{name: "mail_list", path: []string{"mail", "list"}, node: leafByPath(t, "mail", "list"), tier: tierRead}
 	if _, ok := toolSchema(read).Properties[conciseArg]; !ok {
 		t.Error("read tool schema should include synthetic concise property")
@@ -283,6 +293,7 @@ func TestToolSchema_ConciseInjectedForReadOnly(t *testing.T) {
 // calendar_attachments_download is not counted: it only saves files, so it
 // needs --download-dir.
 func TestCuratedReadToolCount(t *testing.T) {
+	t.Parallel()
 	const documentedReadTools = 39
 	if got := len(buildBindings(t)); got != documentedReadTools {
 		t.Errorf("default read-only registry has %d tools; expected %d — update README.md and this constant in lockstep", got, documentedReadTools)
@@ -292,6 +303,7 @@ func TestCuratedReadToolCount(t *testing.T) {
 // TestCuratedRegistry_SafeWritesOptIn verifies the Phase 4 safe writes are
 // hidden by default and appear only when named via --allow-write (per-tool).
 func TestCuratedRegistry_SafeWritesOptIn(t *testing.T) {
+	t.Parallel()
 	safeWrites := []string{
 		"mail_flag", "mail_categorize", "mail_mark", "mail_move",
 		"mail_folders_create", "mail_folders_rename",
@@ -318,6 +330,7 @@ func TestCuratedRegistry_SafeWritesOptIn(t *testing.T) {
 // Deleting a meeting you organize cancels it for every attendee, so --no-send
 // withholds calendar_delete even when it is allowed as destructive.
 func TestNoSendHidesNotifyingDeletes(t *testing.T) {
+	t.Parallel()
 	allow := setOf("calendar_delete", "mail_delete")
 	sendOK := bindingsMap(t, &mcpConfig{allowDestructive: allow})
 	noSend := bindingsMap(t, &mcpConfig{allowDestructive: allow, noSend: true})

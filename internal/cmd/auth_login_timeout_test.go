@@ -11,6 +11,7 @@ import (
 )
 
 func TestExplainLoginTimeout(t *testing.T) {
+	t.Parallel()
 	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancelExpired()
 	live, cancelLive := context.WithTimeout(context.Background(), time.Hour)
