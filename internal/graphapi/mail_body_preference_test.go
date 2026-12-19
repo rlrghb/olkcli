@@ -14,12 +14,14 @@ import (
 )
 
 func TestParseMessageBodyPreferenceRejectsUnknownRepresentation(t *testing.T) {
+	t.Parallel()
 	if _, err := ParseMessageBodyPreference("markdown"); err == nil {
 		t.Fatal("ParseMessageBodyPreference() error = nil, want unsupported representation rejection")
 	}
 }
 
 func TestGetMessageRequestsAndVerifiesProviderText(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if got := req.Header.Get("Prefer"); got != `outlook.body-content-type="text"` {
 			t.Errorf("Prefer = %q, want provider text preference", got)
@@ -42,6 +44,7 @@ func TestGetMessageRequestsAndVerifiesProviderText(t *testing.T) {
 }
 
 func TestGetMessageAcceptsProviderTextAlongsideImmutableIDPreference(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		got := req.Header.Values("Prefer")
 		slices.Sort(got)
@@ -85,6 +88,7 @@ func TestGetMessageAcceptsProviderTextAlongsideImmutableIDPreference(t *testing.
 }
 
 func TestGetMessageRequestsAndVerifiesProviderHTML(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if got := req.Header.Get("Prefer"); got != `outlook.body-content-type="html"` {
 			t.Errorf("Prefer = %q, want provider HTML preference", got)
@@ -107,6 +111,7 @@ func TestGetMessageRequestsAndVerifiesProviderHTML(t *testing.T) {
 }
 
 func TestGetMessageRejectsMissingProviderAcknowledgement(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{
 			"id":"message-one",
@@ -124,6 +129,7 @@ func TestGetMessageRejectsMissingProviderAcknowledgement(t *testing.T) {
 }
 
 func TestGetMessageAllowsAcknowledgedEmptyProviderBody(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		resp := graphJSONResponse(req, `{"id":"message-one","body":{"contentType":"text","content":""}}`)
 		resp.Header.Set("Preference-Applied", `outlook.body-content-type="text"`)
@@ -140,6 +146,7 @@ func TestGetMessageAllowsAcknowledgedEmptyProviderBody(t *testing.T) {
 }
 
 func TestGetMessageRejectsMismatchedProviderBodyType(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		resp := graphJSONResponse(req, `{"id":"message-one","body":{"contentType":"html","content":"<p>HTML</p>"}}`)
 		resp.Header.Set("Preference-Applied", `outlook.body-content-type="text"`)
@@ -156,6 +163,7 @@ func TestGetMessageRejectsMismatchedProviderBodyType(t *testing.T) {
 }
 
 func TestGetMessageDefaultDoesNotRequestOrRequirePreference(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if got := req.Header.Get("Prefer"); got != "" {
 			t.Errorf("Prefer = %q, want no provider body preference", got)
@@ -169,6 +177,7 @@ func TestGetMessageDefaultDoesNotRequestOrRequirePreference(t *testing.T) {
 }
 
 func TestGetMessagesBatchRequestsAndVerifiesEveryProviderBody(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.URL.Path != "/v1.0/$batch" {
 			t.Errorf("request path = %q, want /v1.0/$batch", req.URL.Path)
@@ -221,6 +230,7 @@ func headerValue(headers map[string]string, name string) string {
 }
 
 func TestGetMessagesBatchFailsWholeResultOnRepresentationContractFailure(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		var payload struct {
 			Requests []struct {
@@ -247,6 +257,7 @@ func TestGetMessagesBatchFailsWholeResultOnRepresentationContractFailure(t *test
 }
 
 func TestListThreadDiscoversPagedMetadataThenFetchesAcknowledgedBatchChunks(t *testing.T) {
+	t.Parallel()
 	requests := 0
 	firstPage := make([]string, 0, 10)
 	secondPage := make([]string, 0, 11)
@@ -300,6 +311,7 @@ func TestListThreadDiscoversPagedMetadataThenFetchesAcknowledgedBatchChunks(t *t
 }
 
 func TestListCompleteThreadConsumesEveryProviderPage(t *testing.T) {
+	t.Parallel()
 	requests := 0
 	var batchSizes []int
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
@@ -368,6 +380,7 @@ func TestListCompleteThreadConsumesEveryProviderPage(t *testing.T) {
 }
 
 func TestListThreadRejectsBatchIdentitySetMismatch(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.URL.Path != "/v1.0/$batch" {
 			return graphMessageIDsResponse(req, []string{"one", "two"}, "")
@@ -391,6 +404,7 @@ func TestListThreadRejectsBatchIdentitySetMismatch(t *testing.T) {
 }
 
 func TestListThreadRejectsWrongConversationInHydratedMessage(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.URL.Path != "/v1.0/$batch" {
 			return graphMessageIDsResponse(req, []string{"one"}, "")
@@ -408,6 +422,7 @@ func TestListThreadRejectsWrongConversationInHydratedMessage(t *testing.T) {
 }
 
 func TestListThreadRejectsUnacknowledgedBatchBody(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.URL.Path != "/v1.0/$batch" {
 			return graphMessageIDsResponse(req, []string{"one"}, "")

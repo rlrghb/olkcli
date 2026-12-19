@@ -13,6 +13,7 @@ import (
 // vs write distinction.
 
 func TestNoWriteGuardBlocksMutations(t *testing.T) {
+	t.Parallel()
 	c := &Client{noWrite: true}
 	ctx := context.Background()
 
@@ -67,6 +68,7 @@ func TestNoWriteGuardBlocksMutations(t *testing.T) {
 }
 
 func TestNoSendGuardBlocksSends(t *testing.T) {
+	t.Parallel()
 	c := &Client{noSend: true} // read-only off; only sending blocked
 	ctx := context.Background()
 
@@ -97,6 +99,7 @@ func TestNoSendGuardBlocksSends(t *testing.T) {
 // Rules and automatic replies send mail later, so --no-send refuses the forms
 // that do and allows the ones that don't.
 func TestNoSendGuardsDeferredSending(t *testing.T) {
+	t.Parallel()
 	c := &Client{noSend: true}
 	ctx := context.Background()
 	if _, err := c.CreateMailRule(ctx, "", "fwd", "a@example.com", "", false, "", false, false, "b@example.com", ""); !errors.Is(err, ErrNoSend) {

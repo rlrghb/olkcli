@@ -10,6 +10,7 @@ import (
 
 // SendMessage must reject a nil options struct rather than send an empty message.
 func TestSendMessage_NilOptionsRejected(t *testing.T) {
+	t.Parallel()
 	c := &Client{}
 	err := c.SendMessage(context.Background(), "", nil)
 	if err == nil || !strings.Contains(err.Error(), "send options are required") {
@@ -19,6 +20,7 @@ func TestSendMessage_NilOptionsRejected(t *testing.T) {
 
 // The send guard must still win over everything else, including a target.
 func TestSendMessage_NoSendGuardBeatsTarget(t *testing.T) {
+	t.Parallel()
 	c := &Client{}
 	c.SetGuards(false, true)
 	err := c.SendMessage(context.Background(), "shared@example.com", &SendMessageOptions{Subject: "s"})
@@ -30,6 +32,7 @@ func TestSendMessage_NoSendGuardBeatsTarget(t *testing.T) {
 // An invalid importance is rejected before any network call, for a shared
 // target just as for the caller's own mailbox.
 func TestSendMessage_InvalidImportanceRejected(t *testing.T) {
+	t.Parallel()
 	c := &Client{}
 	err := c.SendMessage(context.Background(), "", &SendMessageOptions{
 		Subject:    "s",
@@ -42,6 +45,7 @@ func TestSendMessage_InvalidImportanceRejected(t *testing.T) {
 }
 
 func TestSendMessage_OversizeAttachmentsRejected(t *testing.T) {
+	t.Parallel()
 	c := &Client{}
 
 	t.Run("single attachment at 3 MB limit", func(t *testing.T) {
@@ -83,6 +87,7 @@ func TestSendMessage_OversizeAttachmentsRejected(t *testing.T) {
 }
 
 func TestSendMessage_SerializedRequestLimit(t *testing.T) {
+	t.Parallel()
 	t.Run("3 MiB minus 1 byte raw attachment exceeds 4 MiB serialized limit", func(t *testing.T) {
 		calls := 0
 		c := testGraphClient(t, func(req *http.Request) *http.Response {

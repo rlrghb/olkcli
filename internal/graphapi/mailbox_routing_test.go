@@ -23,6 +23,7 @@ const meBuilderPath = "/v1.0/users/me-token-to-replace"
 // both directions: a target must reach that mailbox, and no target must not
 // reach some other one.
 func TestDelegatedWritesAddressTheTargetMailbox(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		target string
@@ -176,6 +177,7 @@ func TestDelegatedWritesAddressTheTargetMailbox(t *testing.T) {
 // to tell a refused send from a stale ID reads this string, so the code has to be
 // in it.
 func TestSharedMailboxErrorCarriesTheGraphCode(t *testing.T) {
+	t.Parallel()
 	odataErr := odataerrors.NewODataError()
 	main := odataerrors.NewMainError()
 	code := "ErrorSendAsDenied"
@@ -205,6 +207,7 @@ func TestSharedMailboxErrorCarriesTheGraphCode(t *testing.T) {
 }
 
 func TestSharedMailboxErrorOnlyAddsRelevantGuidance(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		code       string
@@ -263,6 +266,7 @@ func TestSharedMailboxErrorOnlyAddsRelevantGuidance(t *testing.T) {
 // The same contract for the two older helpers, which had the same defect before
 // graphError existed.
 func TestGraphErrorHelpersStayUnwrappable(t *testing.T) {
+	t.Parallel()
 	odataErr := odataerrors.NewODataError()
 	main := odataerrors.NewMainError()
 	code := "ErrorAccessDenied"
@@ -286,6 +290,7 @@ func TestGraphErrorHelpersStayUnwrappable(t *testing.T) {
 }
 
 func TestMoveMessageAddressesDelegatedTarget(t *testing.T) {
+	t.Parallel()
 	var gotPath string
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		gotPath = req.URL.Path
@@ -312,6 +317,7 @@ func TestMoveMessageAddressesDelegatedTarget(t *testing.T) {
 // A refused delegated move is phrased as acting in the mailbox, not as it, and
 // carries the move grants rather than the sending ones.
 func TestMoveMessageInSharedMailboxExplainsRefusal(t *testing.T) {
+	t.Parallel()
 	code, message := "ErrorAccessDenied", "Access is denied. Check credentials and try again."
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return replyDraftErrorResponse(req, http.StatusForbidden, code, message)
@@ -335,6 +341,7 @@ func TestMoveMessageInSharedMailboxExplainsRefusal(t *testing.T) {
 }
 
 func TestDeleteMessageAddressesTheRequestedMailbox(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		target   string
 		wantPath string
@@ -359,6 +366,7 @@ func TestDeleteMessageAddressesTheRequestedMailbox(t *testing.T) {
 }
 
 func TestDeleteMessageInSharedMailboxExplainsRefusal(t *testing.T) {
+	t.Parallel()
 	code, message := "ErrorAccessDenied", "Access is denied. Check credentials and try again."
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return replyDraftErrorResponse(req, http.StatusForbidden, code, message)

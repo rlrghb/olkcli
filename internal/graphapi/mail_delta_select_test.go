@@ -8,6 +8,7 @@ import (
 )
 
 func TestMailDeltaSelectsSenderReceivedAndReadState(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		sel := req.URL.Query().Get("$select")
 		for _, field := range []string{"from", "receivedDateTime", "isRead"} {

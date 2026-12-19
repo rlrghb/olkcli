@@ -27,6 +27,7 @@ type replyActionPayload struct {
 }
 
 func TestReplyAndForwardBodyFormats(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		path        string

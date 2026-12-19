@@ -10,6 +10,7 @@ import (
 )
 
 func TestCreateEventIncludesBody(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		html     bool
@@ -48,6 +49,7 @@ func TestCreateEventIncludesBody(t *testing.T) {
 }
 
 func TestCreateAllDayEventPreservesNamedTimeZone(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		var payload struct {
 			Start struct {
@@ -92,6 +94,7 @@ func TestCreateAllDayEventPreservesNamedTimeZone(t *testing.T) {
 }
 
 func TestUpdateAllDayEventPreservesNamedTimeZone(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		var payload struct {
 			Start struct {
@@ -123,6 +126,7 @@ func TestUpdateAllDayEventPreservesNamedTimeZone(t *testing.T) {
 }
 
 func TestUpdateEventPreservesOnlineMeetingBody(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.Method == http.MethodGet {
 			resp := graphJSONResponse(req, `{
@@ -160,6 +164,7 @@ func TestUpdateEventPreservesOnlineMeetingBody(t *testing.T) {
 }
 
 func TestPreserveOnlineMeetingBodyRejectsUnknownProviderBody(t *testing.T) {
+	t.Parallel()
 	_, err := preserveOnlineMeetingBody("<html><body><p>Meeting</p></body></html>", "Notes", false)
 	if err == nil || !strings.Contains(err.Error(), "could not identify") {
 		t.Fatalf("error = %v, want unknown provider meeting section", err)

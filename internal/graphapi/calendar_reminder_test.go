@@ -10,6 +10,7 @@ import (
 )
 
 func TestEventReminderOptionsRejectInvalidValues(t *testing.T) {
+	t.Parallel()
 	disabled := false
 	negative, zero := int32(-1), int32(0)
 	for _, tc := range []struct {
@@ -44,6 +45,7 @@ func TestEventReminderOptionsRejectInvalidValues(t *testing.T) {
 }
 
 func TestGetEventReminderJSON(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -78,6 +80,7 @@ func TestGetEventReminderJSON(t *testing.T) {
 }
 
 func TestDeltaCalendarViewReturnsReminderFields(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if got := req.URL.Query().Get("$select"); got != "" {
 			t.Errorf("calendar delta must not send $select, got %q", got)

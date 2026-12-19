@@ -107,6 +107,7 @@ var refusedMailboxCalls = []struct {
 // reachable for --json. Each family carries its own guidance, because the scope
 // that unlocks one does nothing for another.
 func TestRefusedWritesInAnotherMailboxExplainTheFamilyGrant(t *testing.T) {
+	t.Parallel()
 	const code, message = "ErrorAccessDenied", "Access is denied. Check credentials and try again."
 	for _, tc := range refusedMailboxCalls {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,6 +140,7 @@ func TestRefusedWritesInAnotherMailboxExplainTheFamilyGrant(t *testing.T) {
 // The same refusal in the signed-in user's own mailbox must not mention another
 // mailbox or shared-mailbox scopes: nothing about it is a delegation problem.
 func TestRefusedWritesInOwnMailboxCarryNoDelegationGuidance(t *testing.T) {
+	t.Parallel()
 	for _, tc := range refusedMailboxCalls {
 		t.Run(tc.name, func(t *testing.T) {
 			client := testGraphClient(t, func(req *http.Request) *http.Response {

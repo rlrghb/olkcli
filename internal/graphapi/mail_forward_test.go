@@ -40,6 +40,7 @@ func decodeForwardPayload(t *testing.T, req *http.Request) forwardPayload {
 }
 
 func TestForwardMessageCarriesCcInsideTheMessage(t *testing.T) {
+	t.Parallel()
 	for _, html := range []bool{false, true} {
 		t.Run(map[bool]string{false: "plain", true: "HTML"}[html], func(t *testing.T) {
 			var payload forwardPayload
@@ -80,6 +81,7 @@ func TestForwardMessageCarriesCcInsideTheMessage(t *testing.T) {
 }
 
 func TestCreateForwardDraftRoutesAndKeepsTheForwardedOriginal(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		target   string
@@ -152,6 +154,7 @@ func TestCreateForwardDraftRoutesAndKeepsTheForwardedOriginal(t *testing.T) {
 }
 
 func TestCreateForwardDraftGuardsAndValidation(t *testing.T) {
+	t.Parallel()
 	opts := &ForwardOptions{To: []string{"person@example.com"}, Comment: "See below"}
 	ctx := context.Background()
 
@@ -184,6 +187,7 @@ func TestCreateForwardDraftGuardsAndValidation(t *testing.T) {
 }
 
 func TestCreateForwardDraftCleanupNamesAForwardDraft(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		calls++

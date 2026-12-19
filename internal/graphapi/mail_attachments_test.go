@@ -19,6 +19,7 @@ import (
 // screenshot image.png, so two attachments on one message are otherwise
 // distinguishable only by their position in the response.
 func TestGetAttachmentsCarriesInlineImageIdentity(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{"value":[
 			{
@@ -67,6 +68,7 @@ func TestGetAttachmentsCarriesInlineImageIdentity(t *testing.T) {
 // DownloadAttachment maps the same two fields from the single-resource response,
 // which is a separate code path from the collection above.
 func TestDownloadAttachmentCarriesInlineImageIdentity(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{
 			"@odata.type": "#microsoft.graph.fileAttachment",
@@ -97,6 +99,7 @@ func TestDownloadAttachmentCarriesInlineImageIdentity(t *testing.T) {
 // reading it needs a cast that an itemAttachment — a forwarded message or a
 // contact card — must miss rather than panic on.
 func TestGetAttachmentsToleratesNonFileAttachments(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		return graphJSONResponse(req, `{"value":[
 			{
@@ -153,6 +156,7 @@ func itemAttachmentResponder(metadata, raw string, paths *[]string) roundTripFun
 // which has no contentBytes. Its content is the MIME behind $value, and it is
 // only useful on disk if the saved name says it is an email.
 func TestDownloadAttachmentFetchesItemAttachmentMIME(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		contentType string
@@ -208,6 +212,7 @@ func TestDownloadAttachmentFetchesItemAttachmentMIME(t *testing.T) {
 // answers 405 to its $value, so the download must stop at the metadata and say
 // what the attachment is rather than calling it "not a file attachment".
 func TestDownloadAttachmentExplainsReferenceAttachment(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		calls++
@@ -233,6 +238,7 @@ func TestDownloadAttachmentExplainsReferenceAttachment(t *testing.T) {
 // refused without downloading it, and again to the bytes actually returned,
 // because the reported size is Graph's estimate rather than the MIME length.
 func TestDownloadAttachmentEnforcesSizeLimitOnItemAttachments(t *testing.T) {
+	t.Parallel()
 	t.Run("reported size", func(t *testing.T) {
 		var paths []string
 		metadata := `{"@odata.type":"#microsoft.graph.itemAttachment","id":"att-5","name":"Huge",` +
@@ -261,6 +267,7 @@ func TestDownloadAttachmentEnforcesSizeLimitOnItemAttachments(t *testing.T) {
 }
 
 func TestGetMessageMIMEReturnsRawMessage(t *testing.T) {
+	t.Parallel()
 	var got string
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		got = req.URL.Path
@@ -280,6 +287,7 @@ func TestGetMessageMIMEReturnsRawMessage(t *testing.T) {
 }
 
 func TestGetAttachmentsSelectsMetadataWithoutContentBytes(t *testing.T) {
+	t.Parallel()
 	var gotSelect string
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		gotSelect = req.URL.Query().Get("$select")
@@ -303,6 +311,7 @@ func TestGetAttachmentsSelectsMetadataWithoutContentBytes(t *testing.T) {
 }
 
 func TestDownloadAttachmentEnforcesSizeLimitOnFileAttachments(t *testing.T) {
+	t.Parallel()
 	t.Run("reported size", func(t *testing.T) {
 		var selects []string
 		client := testGraphClient(t, func(req *http.Request) *http.Response {

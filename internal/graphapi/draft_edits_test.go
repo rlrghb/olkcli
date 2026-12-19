@@ -11,6 +11,7 @@ import (
 )
 
 func TestDraftRecipientPatchPreservesOmissionAndClearsEmptyLists(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"", "shared@example.com"} {
 		t.Run(target, func(t *testing.T) {
 			path := meBuilderPath + "/messages/draft-id"
@@ -54,6 +55,7 @@ func TestDraftRecipientPatchPreservesOmissionAndClearsEmptyLists(t *testing.T) {
 }
 
 func TestDraftAttachmentUploadPayloadAndTarget(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"", "shared@example.com"} {
 		t.Run(target, func(t *testing.T) {
 			base := meBuilderPath + "/messages/draft-id"
@@ -92,6 +94,7 @@ func TestDraftAttachmentUploadPayloadAndTarget(t *testing.T) {
 }
 
 func TestDraftEditsRejectInvalidInputsBeforeRequests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	client := &Client{}
 	for _, tc := range []struct {
@@ -124,6 +127,7 @@ func TestDraftEditsRejectInvalidInputsBeforeRequests(t *testing.T) {
 }
 
 func TestDraftEditsRefuseNonDraftAndMissingDraftState(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{`{"isDraft":false}`, `{}`} {
 		for _, attach := range []bool{true, false} {
 			client := testGraphClient(t, func(req *http.Request) *http.Response {
@@ -146,6 +150,7 @@ func TestDraftEditsRefuseNonDraftAndMissingDraftState(t *testing.T) {
 }
 
 func TestDraftAttachmentEmptyResponseIsAnError(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.Method == http.MethodGet {
 			return graphJSONResponse(req, `{"isDraft":true}`)
@@ -158,6 +163,7 @@ func TestDraftAttachmentEmptyResponseIsAnError(t *testing.T) {
 }
 
 func TestDraftEditsPreserveProviderErrors(t *testing.T) {
+	t.Parallel()
 	for _, attach := range []bool{false, true} {
 		for _, failRead := range []bool{false, true} {
 			client := testGraphClient(t, func(req *http.Request) *http.Response {
@@ -183,6 +189,7 @@ func TestDraftEditsPreserveProviderErrors(t *testing.T) {
 }
 
 func TestSendDraftRefusesAMessageThatIsNotADraft(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"", "shared@example.com"} {
 		t.Run(target, func(t *testing.T) {
 			client := testGraphClient(t, func(req *http.Request) *http.Response {
@@ -203,6 +210,7 @@ func TestSendDraftRefusesAMessageThatIsNotADraft(t *testing.T) {
 }
 
 func TestDraftContentPatchSendsOnlyWhatWasSupplied(t *testing.T) {
+	t.Parallel()
 	subject := "Re: Corrected subject"
 	empty := ""
 	htmlBody := "<p>Corrected wording</p>"
@@ -267,6 +275,7 @@ func TestDraftContentPatchSendsOnlyWhatWasSupplied(t *testing.T) {
 }
 
 func TestSendDraftReportsAFailedDraftCheckWithoutSendAdvice(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		if req.Method != http.MethodGet {
 			t.Fatalf("unexpected send after a failed draft check: %s %s", req.Method, req.URL.Path)
@@ -285,6 +294,7 @@ func TestSendDraftReportsAFailedDraftCheckWithoutSendAdvice(t *testing.T) {
 }
 
 func TestDraftContentRefusesAnHTMLTypeWithoutABody(t *testing.T) {
+	t.Parallel()
 	client := &Client{}
 	subject := "Subject"
 	err := client.UpdateDraft(context.Background(), "", "draft-id", DraftRecipients{}, DraftContent{Subject: &subject, IsHTML: true})

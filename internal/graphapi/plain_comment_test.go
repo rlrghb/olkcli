@@ -9,6 +9,7 @@ import (
 )
 
 func TestPlainTextHTMLKeepsLinesBlankLinesAndIndentation(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		text string
 		want string
@@ -47,6 +48,7 @@ func TestPlainTextHTMLKeepsLinesBlankLinesAndIndentation(t *testing.T) {
 }
 
 func TestPlainReplyAndForwardSendRenderedCommentWithoutReadingOriginal(t *testing.T) {
+	t.Parallel()
 	const text = "Hello,\n\nSee below:\n  step 1 < step 2"
 	want := plainTextHTML(text)
 	tests := []struct {
@@ -98,6 +100,7 @@ func TestPlainReplyAndForwardSendRenderedCommentWithoutReadingOriginal(t *testin
 }
 
 func TestPlainReplyDraftCreatesWithRenderedCommentWithoutReadingOriginal(t *testing.T) {
+	t.Parallel()
 	var comment *string
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		var payload replyActionPayload
@@ -129,6 +132,7 @@ type recipientPatchPayload struct {
 }
 
 func TestReplyDraftAddsCcAndBccToTheGeneratedRecipients(t *testing.T) {
+	t.Parallel()
 	for _, html := range []bool{false, true} {
 		t.Run(map[bool]string{false: "plain", true: "HTML"}[html], func(t *testing.T) {
 			var patch recipientPatchPayload
@@ -182,6 +186,7 @@ func TestReplyDraftAddsCcAndBccToTheGeneratedRecipients(t *testing.T) {
 }
 
 func TestReplyDraftRefusesToReplaceAnUnreportedCcList(t *testing.T) {
+	t.Parallel()
 	deleted := false
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		switch req.Method {
@@ -207,6 +212,7 @@ func TestReplyDraftRefusesToReplaceAnUnreportedCcList(t *testing.T) {
 }
 
 func TestReplyRejectsAnInvalidAddedRecipientBeforeAnyRequest(t *testing.T) {
+	t.Parallel()
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
 		return nil
@@ -218,6 +224,7 @@ func TestReplyRejectsAnInvalidAddedRecipientBeforeAnyRequest(t *testing.T) {
 }
 
 func TestReplyWithAddedRecipientsSendsThroughADraft(t *testing.T) {
+	t.Parallel()
 	for _, sendFails := range []bool{false, true} {
 		t.Run(map[bool]string{false: "sent", true: "send fails"}[sendFails], func(t *testing.T) {
 			var steps []string
@@ -262,6 +269,7 @@ func TestReplyWithAddedRecipientsSendsThroughADraft(t *testing.T) {
 }
 
 func TestForwardCarriesBcc(t *testing.T) {
+	t.Parallel()
 	var payload struct {
 		Message *struct {
 			BccRecipients []replyRecipientPayload `json:"bccRecipients"`
@@ -285,6 +293,7 @@ func TestForwardCarriesBcc(t *testing.T) {
 }
 
 func TestImmediateHTMLReplyWithRecipientsAcceptsFullDocument(t *testing.T) {
+	t.Parallel()
 	const document = `<!doctype html><html><head><style>p {color: red}</style></head><body><p>Hello</p></body></html>`
 	for _, all := range []bool{false, true} {
 		for _, target := range []string{"", "team@example.com"} {

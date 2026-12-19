@@ -8,6 +8,7 @@ import (
 )
 
 func TestDeltaAndListEndpointsNilResponse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	end := now.Add(24 * time.Hour)

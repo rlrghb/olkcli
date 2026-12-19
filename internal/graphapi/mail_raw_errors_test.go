@@ -17,6 +17,7 @@ func graphErrorResponse(req *http.Request, status int) *http.Response {
 }
 
 func TestDownloadAttachmentReportsAFailedOrEmptyItemValue(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		value   func(*http.Request) *http.Response
@@ -46,6 +47,7 @@ func TestDownloadAttachmentReportsAFailedOrEmptyItemValue(t *testing.T) {
 }
 
 func TestGetMessageMIMEReportsFailures(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		messageID string

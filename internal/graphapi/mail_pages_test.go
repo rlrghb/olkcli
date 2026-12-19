@@ -17,6 +17,7 @@ import (
 )
 
 func TestListMessagesCollectsPagesWithRequestedShape(t *testing.T) {
+	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -65,6 +66,7 @@ func TestListMessagesCollectsPagesWithRequestedShape(t *testing.T) {
 }
 
 func TestListMessagesRejectsExplicitOrderWithInferenceClassificationWithoutRequest(t *testing.T) {
+	t.Parallel()
 	requests := 0
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		requests++
@@ -88,6 +90,7 @@ func TestListMessagesRejectsExplicitOrderWithInferenceClassificationWithoutReque
 }
 
 func TestListMessagesDoesNotMutateAbsentOrderAcrossClassificationReuse(t *testing.T) {
+	t.Parallel()
 	var queries []url.Values
 	client := testGraphClient(t, func(req *http.Request) *http.Response {
 		queries = append(queries, req.URL.Query())
@@ -133,6 +136,7 @@ func TestListMessagesDoesNotMutateAbsentOrderAcrossClassificationReuse(t *testin
 }
 
 func TestListMessagesCollectsRootPages(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		target           string
@@ -196,6 +200,7 @@ func TestListMessagesCollectsRootPages(t *testing.T) {
 }
 
 func TestListMessagesRejectsNilSDKResponse(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		target     string
@@ -296,6 +301,7 @@ func assertExactQuery(t *testing.T, actual, want url.Values) {
 }
 
 func TestCollectMessagePagesCompletesTwoPages(t *testing.T) {
+	t.Parallel()
 	first := func(_ context.Context, top int32) (messagePage, error) {
 		if top != 3 {
 			t.Fatalf("first page top = %d, want 3", top)
@@ -320,6 +326,7 @@ func TestCollectMessagePagesCompletesTwoPages(t *testing.T) {
 }
 
 func TestCollectMessagePagesTruncatesFinalPageAtLimit(t *testing.T) {
+	t.Parallel()
 	first := func(_ context.Context, top int32) (messagePage, error) {
 		if top != 3 {
 			t.Fatalf("first page top = %d, want 3", top)
@@ -341,6 +348,7 @@ func TestCollectMessagePagesTruncatesFinalPageAtLimit(t *testing.T) {
 }
 
 func TestCollectMessagePagesReturnsTerminalShortMailbox(t *testing.T) {
+	t.Parallel()
 	got, err := collectMessagePages(context.Background(), 3,
 		func(_ context.Context, top int32) (messagePage, error) {
 			if top != 3 {
@@ -360,6 +368,7 @@ func TestCollectMessagePagesReturnsTerminalShortMailbox(t *testing.T) {
 }
 
 func TestCollectMessagePagesDeduplicatesMessageIDs(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	got, err := collectMessagePages(context.Background(), 2,
 		func(_ context.Context, top int32) (messagePage, error) {
@@ -397,6 +406,7 @@ func TestCollectMessagePagesDeduplicatesMessageIDs(t *testing.T) {
 }
 
 func TestCollectMessagePagesContinuesPastEmptyPageWithContinuation(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	got, err := collectMessagePages(context.Background(), 2,
 		func(_ context.Context, top int32) (messagePage, error) {
@@ -434,6 +444,7 @@ func TestCollectMessagePagesContinuesPastEmptyPageWithContinuation(t *testing.T)
 }
 
 func TestCollectAllMessagePagesHandlesEmptyAndDuplicatePages(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	got, err := collectAllMessagePages(context.Background(), 2,
 		func(_ context.Context, top int32) (messagePage, error) {
@@ -471,6 +482,7 @@ func TestCollectAllMessagePagesHandlesEmptyAndDuplicatePages(t *testing.T) {
 }
 
 func TestCollectMessagePagesRejectsRepeatedContinuationLink(t *testing.T) {
+	t.Parallel()
 	got, err := collectMessagePages(context.Background(), 3,
 		func(context.Context, int32) (messagePage, error) {
 			return messagePage{Values: messages("one"), NextLink: "next"}, nil
@@ -488,6 +500,7 @@ func TestCollectMessagePagesRejectsRepeatedContinuationLink(t *testing.T) {
 }
 
 func TestCollectMessagePagesReturnsNoPartialResultAfterContinuationError(t *testing.T) {
+	t.Parallel()
 	wantErr := errors.New("continuation failed")
 	got, err := collectMessagePages(context.Background(), 2,
 		func(context.Context, int32) (messagePage, error) {
@@ -506,6 +519,7 @@ func TestCollectMessagePagesReturnsNoPartialResultAfterContinuationError(t *test
 }
 
 func TestCollectMessagePagesStopsOnCancellationBeforeContinuation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -528,6 +542,7 @@ func TestCollectMessagePagesStopsOnCancellationBeforeContinuation(t *testing.T) 
 }
 
 func TestCollectMessagePagesStopsAtPageBound(t *testing.T) {
+	t.Parallel()
 	got, err := collectMessagePages(context.Background(), 2,
 		func(_ context.Context, top int32) (messagePage, error) {
 			if top != 2 {
@@ -547,6 +562,7 @@ func TestCollectMessagePagesStopsAtPageBound(t *testing.T) {
 }
 
 func TestValidateGraphContinuation(t *testing.T) {
+	t.Parallel()
 	scope := continuationScope("graph.microsoft.com", "/v1.0/me/mailFolders/inbox/messages")
 	if err := validateGraphContinuation("https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$skiptoken=abc", scope); err != nil {
 		t.Fatalf("validateGraphContinuation() error = %v", err)
@@ -571,6 +587,7 @@ func TestValidateGraphContinuation(t *testing.T) {
 }
 
 func TestValidateGraphContinuationAllowsDocumentedMailDeltaLinkForms(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		scope graphContinuationScope
@@ -607,6 +624,7 @@ func TestValidateGraphContinuationAllowsDocumentedMailDeltaLinkForms(t *testing.
 }
 
 func TestValidateGraphContinuationRejectsOtherGraphCloud(t *testing.T) {
+	t.Parallel()
 	scope := continuationScope("graph.microsoft.com", "/v1.0/me/mailFolders/AQMk/messages/delta")
 	if err := validateGraphContinuation("https://graph.microsoft.us/v1.0/me/mailFolders/AQMk/messages/delta?$skiptoken=next", scope); err == nil {
 		t.Fatal("validateGraphContinuation() error = nil, want cross-cloud rejection")
@@ -614,6 +632,7 @@ func TestValidateGraphContinuationRejectsOtherGraphCloud(t *testing.T) {
 }
 
 func TestValidateGraphContinuationBindsExpectedGraphCloud(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		expectedHost string
 		actualHost   string
