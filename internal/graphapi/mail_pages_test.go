@@ -256,6 +256,9 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req), nil
 }
 
+// testGraphClient calls msgraphsdk.NewGraphServiceClient, which invokes
+// kiota-http-go's EnableBackingStore and writes a global factory without
+// synchronization; callers must not run with t.Parallel() under -race.
 func testGraphClient(t *testing.T, responder roundTripFunc) *Client {
 	t.Helper()
 	adapter, err := msgraphsdk.NewGraphRequestAdapterWithParseNodeFactoryAndSerializationWriterFactoryAndHttpClient(

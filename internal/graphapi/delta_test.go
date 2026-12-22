@@ -3,6 +3,7 @@ package graphapi
 import "testing"
 
 func TestValidateDeltaContinuation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		url   string
 		scope graphContinuationScope
@@ -28,6 +29,7 @@ func TestValidateDeltaContinuation(t *testing.T) {
 }
 
 func TestIsRemoved(t *testing.T) {
+	t.Parallel()
 	if isRemoved(nil) {
 		t.Error("nil additionalData should not be removed")
 	}

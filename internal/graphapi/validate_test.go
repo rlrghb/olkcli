@@ -7,6 +7,7 @@ import (
 )
 
 func TestValidateID(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		id      string
@@ -46,6 +47,7 @@ func TestValidateID(t *testing.T) {
 }
 
 func TestValidateEmail(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		email  string
@@ -80,6 +82,7 @@ func TestValidateEmail(t *testing.T) {
 }
 
 func TestValidatePhone(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		phone  string
@@ -107,6 +110,7 @@ func TestValidatePhone(t *testing.T) {
 }
 
 func TestValidateBirthday(t *testing.T) {
+	t.Parallel()
 	future := time.Now().AddDate(1, 0, 0).Format("2006-01-02")
 	cases := []struct {
 		name   string
@@ -134,6 +138,7 @@ func TestValidateBirthday(t *testing.T) {
 }
 
 func TestValidateContactFieldLen(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		value  string
@@ -159,6 +164,7 @@ func TestValidateContactFieldLen(t *testing.T) {
 }
 
 func TestValidateTransactionID(t *testing.T) {
+	t.Parallel()
 	if err := ValidateTransactionID("retry-2026-08-17"); err != nil {
 		t.Fatalf("valid transaction ID rejected: %v", err)
 	}
@@ -171,6 +177,7 @@ func TestValidateTransactionID(t *testing.T) {
 }
 
 func TestClampTop(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in, want int32
 	}{
@@ -190,6 +197,7 @@ func TestClampTop(t *testing.T) {
 }
 
 func TestNormalizeGraphUTC(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		in   string
