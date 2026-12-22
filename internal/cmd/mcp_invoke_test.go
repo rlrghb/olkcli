@@ -185,6 +185,11 @@ func TestClassifyError(t *testing.T) {
 		{"ErrorItemNotFound", codeNotFound},
 		{"TooManyRequests", codeRateLimited},
 		{"unknown argument \"x\"", codeInvalidInput},
+		{"parse error: invalid value 401", codeInvalidInput},
+		{"unknown argument \"401\"", codeInvalidInput},
+		{"HTTP 404 for id AAMk401xyz", codeNotFound},
+		{"status=404 id=1234-401-5678", codeNotFound},
+		{"failed reading 4012 bytes on port :4030", codeUnclassified},
 		{"some other failure", codeUnclassified},
 		// A refused delegated send is a Graph failure with its own code, and
 		// classifying it as a bare error leaves an agent nothing to act on.
