@@ -479,7 +479,7 @@ func TestSaveScope_CreateNewConfinesStreamingWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("createNew inside root: %v", err)
 	}
-	if _, err := f.Write([]byte("ok")); err != nil {
+	if _, err := f.WriteString("ok"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	if err := f.Close(); err != nil {
