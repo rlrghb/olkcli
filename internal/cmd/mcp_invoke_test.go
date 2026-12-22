@@ -418,3 +418,39 @@ func TestClassificationCodesAreStable(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareCall_ReusesCachedParserWithoutLeakingState(t *testing.T) {
+	_, bindings, err := buildMCPServer(&mcpConfig{allowTool: toolSelectorPredicate([]string{"mail_*"})})
+	if err != nil {
+		t.Fatalf("buildMCPServer: %v", err)
+	}
+	if len(bindings) == 0 {
+		t.Fatal("expected mail_* bindings")
+	}
+	env := &bindings[0].env
+	if env.parser == nil {
+		t.Fatal("expected buildMCPServer to initialize env.parser")
+	}
+	firstParser := env.parser.k
+
+	// First call sets --concise and --unread.
+	cli1, _, err := prepareCall([]string{"mail", "list", "--concise", "--unread", "--json"}, env)
+	if err != nil {
+		t.Fatalf("first prepareCall: %v", err)
+	}
+	if !cli1.Concise || !cli1.Mail.List.Unread {
+		t.Fatalf("first call flags not parsed: concise=%v unread=%v", cli1.Concise, cli1.Mail.List.Unread)
+	}
+
+	// Second call omits both; cached parser must reset CLI state before parsing.
+	cli2, _, err := prepareCall([]string{"mail", "list", "--json"}, env)
+	if err != nil {
+		t.Fatalf("second prepareCall: %v", err)
+	}
+	if env.parser.k != firstParser {
+		t.Error("expected prepareCall to reuse the cached parser instance")
+	}
+	if cli2.Concise || cli2.Mail.List.Unread {
+		t.Errorf("stale flags leaked across cached parse: concise=%v unread=%v", cli2.Concise, cli2.Mail.List.Unread)
+	}
+}
