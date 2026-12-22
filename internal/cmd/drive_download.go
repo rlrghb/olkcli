@@ -59,12 +59,12 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 		return nil
 	}
 
-	if err := validateOutDir(c.Output); err != nil {
+	outDir, err := ctx.saveDir(c.Output)
+	if err != nil {
 		return err
 	}
 
 	filename := sanitizeFilename(item.Name)
-	destPath := filepath.Join(c.Output, filename)
 
 	txCtx, txCancel := ctx.TransferContext()
 	defer txCancel()
@@ -75,7 +75,7 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 		if err != nil {
 			return err
 		}
-		written, err := safeWriteFile(destPath, content)
+		written, err := ctx.writeNew(outDir, filename, content)
 		if err != nil {
 			return fmt.Errorf("writing file: %w", err)
 		}
@@ -90,7 +90,7 @@ func (c *DriveDownloadCmd) Run(ctx *RunContext) error {
 		return fmt.Errorf("download URL rejected: %w", err)
 	}
 
-	f, finalPath, err := safeCreateFile(destPath)
+	f, finalPath, err := ctx.createNew(outDir, filename)
 	if err != nil {
 		return fmt.Errorf("creating output file: %w", err)
 	}
@@ -140,23 +140,18 @@ func printDownloaded(ctx *RunContext, saved string, size int64) error {
 	return nil
 }
 
-// safeCreateFile opens a file for writing with O_EXCL to prevent overwriting.
-// If the file exists, it tries numeric suffixes like file(1).pdf.
-// Returns the open file handle and the final path used.
-func safeCreateFile(path string) (*os.File, string, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		return f, path, nil
-	}
-	if !os.IsExist(err) {
-		return nil, "", err
-	}
-
+// createExclusive creates path with create, which must refuse an existing file,
+// trying numeric suffixes like file(1).pdf on collision. Returns the open file
+// handle and the final path used.
+func createExclusive(create func(string) (*os.File, error), path string) (*os.File, string, error) {
 	ext := filepath.Ext(path)
 	base := path[:len(path)-len(ext)]
-	for i := 1; i < 1000; i++ {
-		candidate := fmt.Sprintf("%s(%d)%s", base, i, ext)
-		f, err = os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	for i := 0; i < 1000; i++ {
+		candidate := path
+		if i > 0 {
+			candidate = fmt.Sprintf("%s(%d)%s", base, i, ext)
+		}
+		f, err := create(candidate)
 		if err == nil {
 			return f, candidate, nil
 		}
@@ -165,6 +160,15 @@ func safeCreateFile(path string) (*os.File, string, error) {
 		}
 	}
 	return nil, "", fmt.Errorf("could not find available filename for %s after 1000 attempts", filepath.Base(path))
+}
+
+// safeCreateFile opens a file for writing with O_EXCL to prevent overwriting.
+// If the file exists, it tries numeric suffixes like file(1).pdf.
+// Returns the open file handle and the final path used.
+func safeCreateFile(path string) (*os.File, string, error) {
+	return createExclusive(func(p string) (*os.File, error) {
+		return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}, path)
 }
 
 // copyDeclared copies exactly size bytes from src, refusing a body that is
