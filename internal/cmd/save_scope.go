@@ -139,6 +139,29 @@ func (s *saveScope) writeNew(dir, name string, content []byte) (string, error) {
 	return filepath.Join(s.path, saved), err
 }
 
+// createNew creates name in dir through the root for streaming writes, never
+// overwriting existing files. The caller must close the returned file.
+func (s *saveScope) createNew(dir, name string) (*os.File, string, error) {
+	rel, err := s.rel(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if s.root == nil {
+		return nil, "", errors.New("dry run: nothing is written")
+	}
+	f, saved, err := createExclusive(func(p string) (*os.File, error) {
+		return s.root.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}, filepath.Join(rel, name))
+	if err != nil {
+		return nil, "", err
+	}
+	if !s.stillAtPath() {
+		_ = f.Close()
+		return nil, "", fmt.Errorf("--download-dir %s was moved or replaced; %s is in the directory it named at start", s.path, saved)
+	}
+	return f, filepath.Join(s.path, saved), nil
+}
+
 // stillAtPath reports whether the root's path still names the held directory.
 func (s *saveScope) stillAtPath() bool {
 	held, err := s.root.Stat(".")
@@ -181,4 +204,13 @@ func (r *RunContext) writeNew(dir, name string, content []byte) (string, error) 
 		return r.saves.writeNew(dir, name, content)
 	}
 	return safeWriteFile(filepath.Join(dir, name), content)
+}
+
+// createNew creates name in a directory from saveDir for streaming writes
+// without overwriting anything, returning the open file and path used.
+func (r *RunContext) createNew(dir, name string) (*os.File, string, error) {
+	if r.saves != nil {
+		return r.saves.createNew(dir, name)
+	}
+	return safeCreateFile(filepath.Join(dir, name))
 }
