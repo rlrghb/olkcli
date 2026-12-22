@@ -472,3 +472,40 @@ func TestCLIEMLExportKeepsTheGivenPath(t *testing.T) {
 		t.Errorf("export was written to a lexically cleaned path")
 	}
 }
+
+func TestSaveScope_CreateNewConfinesStreamingWrites(t *testing.T) {
+	s := newTestScope(t)
+	f, saved, err := s.createNew(s.path, "stream.bin")
+	if err != nil {
+		t.Fatalf("createNew inside root: %v", err)
+	}
+	if _, err := f.Write([]byte("ok")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if saved != filepath.Join(s.path, "stream.bin") {
+		t.Errorf("saved = %q, want %q", saved, filepath.Join(s.path, "stream.bin"))
+	}
+
+	f2, saved2, err := s.createNew(s.path, "stream.bin")
+	if err != nil {
+		t.Fatalf("createNew collision: %v", err)
+	}
+	_ = f2.Close()
+	if saved2 != filepath.Join(s.path, "stream(1).bin") {
+		t.Errorf("collision path = %q, want %q", saved2, filepath.Join(s.path, "stream(1).bin"))
+	}
+
+	outside := t.TempDir()
+	if _, _, err := s.createNew(outside, "escape.bin"); err == nil {
+		t.Error("createNew accepted path outside root")
+	}
+	assertEmpty(t, outside)
+
+	off := mustScope(t, "", false, false)
+	if _, _, err := off.createNew(s.path, "off.bin"); !errors.Is(err, errSavesOff) {
+		t.Errorf("createNew with saves off = %v, want errSavesOff", err)
+	}
+}
