@@ -38,6 +38,34 @@ func (c *DriveGetCmd) Run(ctx *RunContext) error {
 	}
 
 	loc, _ := ctx.Timezone()
+	if printer.Format == outfmt.FormatPlain || printer.Select != "" {
+		// Every column is always present so TSV positions stay stable.
+		size, mimeType, children := "", "", ""
+		if item.ItemType == driveItemTypeFile {
+			size = formatBytes(item.Size)
+			mimeType = item.MimeType
+		}
+		if item.ItemType == driveItemTypeFolder && item.ChildCount > 0 {
+			children = fmt.Sprintf("%d", item.ChildCount)
+		}
+		headers := []string{"ID", "NAME", "TYPE", "SIZE", "MIME", "CHILDREN", "CREATED", "MODIFIED", "CREATED BY", "MODIFIED BY", "PARENT", "URL"}
+		row := []string{
+			item.ID,
+			item.Name,
+			item.ItemType,
+			size,
+			mimeType,
+			children,
+			outfmt.ConvertTime(item.CreatedAt, loc),
+			outfmt.ConvertTime(item.ModifiedAt, loc),
+			item.CreatedBy,
+			item.ModifiedBy,
+			item.ParentPath,
+			item.WebURL,
+		}
+		return printer.Print(headers, [][]string{row}, item, 1, "")
+	}
+
 	fmt.Printf("ID:       %s\n", outfmt.Sanitize(item.ID))
 	fmt.Printf("Name:     %s\n", outfmt.Sanitize(item.Name))
 	fmt.Printf("Type:     %s\n", outfmt.Sanitize(item.ItemType))

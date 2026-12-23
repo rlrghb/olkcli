@@ -27,6 +27,23 @@ func (c *DriveInfoCmd) Run(ctx *RunContext) error {
 		return printer.PrintJSON(drive, 1, "")
 	}
 
+	if printer.Format == outfmt.FormatPlain || printer.Select != "" {
+		headers := []string{"ID", "NAME", "TYPE", "OWNER", "EMAIL", "USED", "TOTAL", "REMAINING", "STATE", "URL"}
+		row := []string{
+			drive.ID,
+			drive.Name,
+			drive.DriveType,
+			drive.OwnerName,
+			drive.OwnerEmail,
+			formatBytes(drive.QuotaUsed),
+			formatBytes(drive.QuotaTotal),
+			formatBytes(drive.QuotaRemaining),
+			drive.QuotaState,
+			drive.WebURL,
+		}
+		return printer.Print(headers, [][]string{row}, drive, 1, "")
+	}
+
 	fmt.Printf("ID:        %s\n", outfmt.Sanitize(drive.ID))
 	fmt.Printf("Name:      %s\n", outfmt.Sanitize(drive.Name))
 	fmt.Printf("Type:      %s\n", outfmt.Sanitize(drive.DriveType))
