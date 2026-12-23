@@ -40,7 +40,7 @@ func (c *MailCategoriesListCmd) Run(ctx *RunContext) error {
 	rows := make([][]string, 0, len(categories))
 	for _, cat := range categories {
 		rows = append(rows, []string{
-			outfmt.Truncate(outfmt.Sanitize(cat.ID), 20),
+			mailDisplayID(ctx, outfmt.Sanitize(cat.ID), 20),
 			outfmt.Sanitize(cat.DisplayName),
 			outfmt.Sanitize(cat.Color),
 		})

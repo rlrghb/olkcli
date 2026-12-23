@@ -33,7 +33,7 @@ func (c *MailSearchCmd) Run(ctx *RunContext) error {
 	rows := make([][]string, 0, len(messages))
 	for i := range messages {
 		m := &messages[i]
-		id := outfmt.Truncate(m.ID, 15)
+		id := mailDisplayID(ctx, m.ID, 15)
 		date := outfmt.Truncate(outfmt.ConvertTime(m.ReceivedAt, loc), 16)
 		subject := outfmt.Truncate(m.Subject, 60)
 		rows = append(rows, []string{id, m.From, subject, date})
