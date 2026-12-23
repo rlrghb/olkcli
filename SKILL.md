@@ -287,6 +287,9 @@ olk calendar create --subject "Sync" --start 2025-06-15T10:00 --end 2025-06-15T1
 olk calendar create --subject "Offsite" --start 2025-06-15 --end 2025-06-16 --all-day [--event-timezone America/Los_Angeles]
 olk calendar create --subject "Call" --start 2025-06-15T14:00 --end 2025-06-15T14:30 --online-meeting   # Teams link
 olk calendar create --subject "Standup" --start 2025-06-15T09:00 --end 2025-06-15T09:15 -r daily        # recurring
+olk calendar create --subject "Practice" --start 2030-01-15T18:00:00-05:00 --end 2030-01-15T19:00:00-05:00 --recurrence weekly --event-timezone America/New_York --recurrence-end 2030-04-30
+# Preview a shorter range with the master’s current changeKey. Live changes can notify attendees.
+olk calendar update <MASTER_ID> --recurrence-end YYYY-MM-DD --expected-change-key KEY --dry-run
 olk calendar update <ID> [--subject X] [--start Y] [--end Z] [--location L|none] [--all-day|--timed] [--event-timezone America/Los_Angeles] [--no-reminder|--reminder-minutes N] [--body TEXT] [--html] [--clear-body]
 olk calendar attachments list <EVENT_ID>
 olk calendar attachments add <EVENT_ID> <FILE>
