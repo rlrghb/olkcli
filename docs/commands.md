@@ -207,10 +207,11 @@ olk calendar create --subject SUBJECT --start TIME --end TIME
   [--calendar ID] [--location LOCATION] [--attendees EMAIL]
   [--all-day] [--event-timezone IANA_ZONE] [--online-meeting] [--transaction-id ID] [--no-reminder|--reminder-minutes N]
   [--body BODY] [--html]
-  [-r daily|weekdays|weekly|monthly|yearly]
+  [-r daily|weekdays|weekly|monthly|yearly] [--recurrence-end YYYY-MM-DD]
 olk calendar update <ID> [--subject SUBJECT] [--start TIME] [--end TIME]
   [--location LOCATION|none] [--all-day|--timed] [--event-timezone IANA_ZONE] [--no-reminder|--reminder-minutes N]
   [--body BODY] [--html] [--clear-body]
+olk calendar update <MASTER_ID> --recurrence-end YYYY-MM-DD --expected-change-key KEY
 olk calendar attachments list <EVENT_ID>
 olk calendar attachments add <EVENT_ID> <FILE>
 olk calendar attachments download <EVENT_ID> <ATTACHMENT_ID> [--out DIR]
@@ -227,6 +228,28 @@ state, structured attendee responses, and structured recurrence when Graph
 returns those fields. `createdDateTime` and `lastModifiedDateTime` may be
 unavailable on calendar-view endpoints because Graph does not support selecting
 them there.
+
+For a weekly appointment with a final date, give the first occurrence
+with explicit offsets and name the time zone that sets the local weekday
+and time across daylight saving changes. The end date is inclusive.
+Omitting `--recurrence-end` keeps the existing open-ended schedule.
+
+```bash
+olk calendar create --subject "Practice" --recurrence weekly \
+  --start 2030-01-15T18:00:00-05:00 --end 2030-01-15T19:00:00-05:00 \
+  --event-timezone America/New_York --recurrence-end 2030-04-30
+```
+
+This form requires a timed event without attendees. To shorten a series,
+read the master with `olk calendar get <MASTER_ID> --json` and supply its
+`changeKey` with `--expected-change-key`. Use a separate command for other
+edits. The master must have no attendees and an open or date-based range.
+The update uses the provider ETag to reject concurrent changes.
+
+`--dry-run` on a series update reads and validates the master. With `--json`
+it returns the current event. It sends no update. Individual occurrences can
+have attendees, so a live series change may notify people and is refused
+under `--no-send` or `--no-write`.
 
 All-day event boundaries must be midnight, with the end date exclusive. Use
 `--event-timezone IANA_ZONE` on create or when updating with `--all-day` to send

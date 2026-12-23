@@ -172,6 +172,7 @@ func (c *CalendarGetCmd) Run(ctx *RunContext) error {
 }
 
 type CalendarCreateCmd struct {
+	RecurrenceEnd   string   `help:"Inclusive final local date for finite weekly recurrence" name:"recurrence-end"`
 	Subject         string   `help:"Event subject" required:"" short:"s"`
 	Start           string   `help:"Start time (ISO 8601)" required:""`
 	End             string   `help:"End time (ISO 8601)" required:""`
@@ -179,7 +180,7 @@ type CalendarCreateCmd struct {
 	Location        string   `help:"Event location" short:"l"`
 	Attendees       []string `help:"Attendee email addresses" short:"a"`
 	AllDay          bool     `help:"All-day event"`
-	EventTimeZone   string   `help:"Named time zone for all-day boundaries (e.g. America/Los_Angeles)" name:"event-timezone"`
+	EventTimeZone   string   `help:"Named time zone for all-day or finite weekly events (e.g. America/Los_Angeles)" name:"event-timezone"`
 	OnlineMeeting   bool     `help:"Create online meeting"`
 	Recurrence      string   `help:"Recurrence: daily|weekdays|weekly|monthly|yearly" short:"r"`
 	TransactionID   string   `help:"Retry-safe provider transaction ID" name:"transaction-id"`
@@ -215,7 +216,7 @@ func (c *CalendarCreateCmd) Run(ctx *RunContext) error {
 	if !end.After(start) {
 		return fmt.Errorf("--end must be after --start")
 	}
-	if c.EventTimeZone != "" && !c.AllDay {
+	if c.EventTimeZone != "" && !c.AllDay && c.RecurrenceEnd == "" {
 		return fmt.Errorf("--event-timezone requires --all-day")
 	}
 	if c.AllDay && !calendarAllDayRange(start, end) {
@@ -228,7 +229,19 @@ func (c *CalendarCreateCmd) Run(ctx *RunContext) error {
 		return fmt.Errorf("--html requires --body")
 	}
 
+	opts := &graphapi.CreateEventOptions{
+		CalendarID: c.Calendar, Subject: c.Subject, Start: start, End: end,
+		Location: c.Location, Attendees: c.Attendees, IsAllDay: c.AllDay, TimeZone: c.EventTimeZone,
+		IsOnlineMeeting: c.OnlineMeeting, Recurrence: c.Recurrence, RecurrenceEnd: c.RecurrenceEnd,
+		TransactionID: c.TransactionID, ReminderOn: reminderOn, ReminderMinutes: c.ReminderMinutes, Body: body,
+	}
 	if ctx.Flags.DryRun {
+		if c.RecurrenceEnd != "" {
+			if _, _, err := opts.WeeklyRange(); err != nil {
+				return err
+			}
+			fmt.Printf("Weekly through %s (%s)\n", c.RecurrenceEnd, outfmt.Sanitize(c.EventTimeZone))
+		}
 		fmt.Printf("Would create event:\n  Subject: %s\n  Start: %s\n  End: %s\n", outfmt.Sanitize(c.Subject), c.Start, c.End)
 		printDryRunMailbox(target)
 		if c.Calendar != "" {
@@ -243,12 +256,7 @@ func (c *CalendarCreateCmd) Run(ctx *RunContext) error {
 		return nil
 	}
 
-	event, err := client.CreateEvent(ctx.Ctx, target, &graphapi.CreateEventOptions{
-		CalendarID: c.Calendar, Subject: c.Subject, Start: start, End: end,
-		Location: c.Location, Attendees: c.Attendees, IsAllDay: c.AllDay, TimeZone: c.EventTimeZone,
-		IsOnlineMeeting: c.OnlineMeeting, Recurrence: c.Recurrence,
-		TransactionID: c.TransactionID, ReminderOn: reminderOn, ReminderMinutes: c.ReminderMinutes, Body: body,
-	})
+	event, err := client.CreateEvent(ctx.Ctx, target, opts)
 	if err != nil {
 		return err
 	}
@@ -274,6 +282,9 @@ type CalendarUpdateCmd struct {
 	Body            *string `help:"Replace event body" short:"b"`
 	HTML            bool    `help:"Treat --body as HTML"`
 	ClearBody       bool    `help:"Clear the event body" name:"clear-body"`
+
+	RecurrenceEnd     string `help:"Shorten an existing series to this inclusive local date" name:"recurrence-end"`
+	ExpectedChangeKey string `help:"Required current version for ending a series" name:"expected-change-key"`
 }
 
 func (c *CalendarUpdateCmd) Run(ctx *RunContext) error {
@@ -349,19 +360,30 @@ func (c *CalendarUpdateCmd) Run(ctx *RunContext) error {
 	} else if c.Body != nil {
 		body = &graphapi.EventBodyInput{Content: *c.Body, HTML: c.HTML}
 	}
-	if ctx.Flags.DryRun {
+	if c.ExpectedChangeKey != "" && c.RecurrenceEnd == "" {
+		return fmt.Errorf("--expected-change-key requires --recurrence-end")
+	}
+	if ctx.Flags.DryRun && c.RecurrenceEnd == "" {
 		fmt.Printf("Would update event %s%s\n", outfmt.Sanitize(c.ID), mailboxSuffix("in", target))
 		return nil
 	}
 
 	event, err := client.UpdateEvent(ctx.Ctx, target, &graphapi.UpdateEventOptions{
-		EventID: c.ID, Subject: subject, Start: start, End: end, Location: location,
+		ValidateOnly: ctx.Flags.DryRun, EventID: c.ID, Subject: subject, Start: start, End: end, Location: location,
+		RecurrenceEnd: c.RecurrenceEnd, ExpectedChangeKey: c.ExpectedChangeKey,
 		AllDay: allDay, TimeZone: c.EventTimeZone, ReminderOn: reminderOn, ReminderMinutes: c.ReminderMinutes, Body: body,
 	})
 	if err != nil {
 		return err
 	}
 
+	if ctx.Flags.DryRun {
+		if !ctx.Flags.JSON {
+			fmt.Printf("Would end series %s on %s%s\n", outfmt.Sanitize(c.ID), c.RecurrenceEnd, mailboxSuffix("in", target))
+			return nil
+		}
+		return ctx.Printer().PrintJSON(event, 1, "")
+	}
 	fmt.Printf("Event updated: %s\n", outfmt.Sanitize(event.Subject))
 	return nil
 }
