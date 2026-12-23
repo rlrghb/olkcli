@@ -138,7 +138,10 @@ func (p *Printer) PrintDelta(headers []string, rows [][]string, jsonData interfa
 
 // PrintTable outputs data as an aligned table
 func (p *Printer) PrintTable(headers []string, rows [][]string) error {
-	selected := p.selectedFields(headers)
+	selected, err := p.selectedFields(headers)
+	if err != nil {
+		return err
+	}
 	w := tabwriter.NewWriter(p.Writer, 0, 0, 2, ' ', 0)
 
 	if selected != nil {
@@ -157,7 +160,10 @@ func (p *Printer) PrintTable(headers []string, rows [][]string) error {
 
 // PrintPlain outputs data as TSV (no headers)
 func (p *Printer) PrintPlain(headers []string, rows [][]string) error {
-	selected := p.selectedFields(headers)
+	selected, err := p.selectedFields(headers)
+	if err != nil {
+		return err
+	}
 	for _, row := range rows {
 		if selected != nil {
 			row = filterFields(row, selected)
@@ -182,9 +188,9 @@ func (p *Printer) Print(headers []string, rows [][]string, jsonData interface{},
 	}
 }
 
-func (p *Printer) selectedFields(headers []string) []int {
+func (p *Printer) selectedFields(headers []string) ([]int, error) {
 	if p.Select == "" {
-		return nil
+		return nil, nil
 	}
 	fields := strings.Split(p.Select, ",")
 	var indices []int
@@ -197,7 +203,12 @@ func (p *Printer) selectedFields(headers []string) []int {
 			}
 		}
 	}
-	return indices
+	// Ignore unknown names in a mixed selection, but never interpret a
+	// selection with no matches as a request for every column.
+	if len(indices) == 0 {
+		return nil, fmt.Errorf("--select matched no columns (choose from %s)", strings.Join(headers, ", "))
+	}
+	return indices, nil
 }
 
 func filterFields(row []string, indices []int) []string {
