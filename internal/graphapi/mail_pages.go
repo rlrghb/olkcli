@@ -201,13 +201,15 @@ const (
 	graphCalendarViewDeltaCollection
 	graphContactsDeltaCollection
 	graphMailFolderCollection
+	graphCalendarViewCollection
 )
 
 type graphCollectionRoute struct {
-	isMe      bool
-	userID    string
-	folderID  string
-	operation graphCollectionOperation
+	isMe       bool
+	userID     string
+	folderID   string
+	calendarID string
+	operation  graphCollectionOperation
 }
 
 func sameGraphCollection(actualPath, expectedPath string) bool {
@@ -253,7 +255,16 @@ func parseGraphCollectionRoute(path string) (graphCollectionRoute, bool) {
 		return route, true
 	}
 
-	if folderID, consumed, ok := graphMailFolderRoute(collection); ok {
+	if len(collection) == 1 && strings.EqualFold(collection[0], "calendarView") {
+		route.operation = graphCalendarViewCollection
+		return route, true
+	}
+	if id, n, ok := graphItemRoute(collection, "calendars"); ok && len(collection) == n+1 && strings.EqualFold(collection[n], "calendarView") {
+		route.calendarID = id
+		route.operation = graphCalendarViewCollection
+		return route, true
+	}
+	if folderID, consumed, ok := graphItemRoute(collection, "mailfolders"); ok {
 		route.folderID = folderID
 		collection = collection[consumed:]
 		if len(collection) == 1 && strings.EqualFold(collection[0], "childfolders") {
@@ -282,28 +293,28 @@ func parseGraphCollectionRoute(path string) (graphCollectionRoute, bool) {
 	return graphCollectionRoute{}, false
 }
 
-func graphMailFolderRoute(segments []string) (folderID string, consumed int, ok bool) {
+func graphItemRoute(segments []string, name string) (id string, consumed int, ok bool) {
 	if len(segments) == 0 {
 		return "", 0, false
 	}
-	folder, ok := graphPathSegment(segments[0])
+	item, ok := graphPathSegment(segments[0])
 	if !ok {
 		return "", 0, false
 	}
-	if strings.EqualFold(folder, "mailfolders") {
+	if strings.EqualFold(item, name) {
 		if len(segments) < 2 {
 			return "", 0, false
 		}
-		folderID, ok := graphPathSegment(segments[1])
-		return folderID, 2, ok && folderID != ""
+		id, ok := graphPathSegment(segments[1])
+		return id, 2, ok && id != ""
 	}
 
-	const alternateKeyPrefix = "mailfolders('"
-	if len(folder) <= len(alternateKeyPrefix) || !strings.EqualFold(folder[:len(alternateKeyPrefix)], alternateKeyPrefix) || !strings.HasSuffix(folder, "')") {
+	alternateKeyPrefix := name + "('"
+	if len(item) <= len(alternateKeyPrefix) || !strings.EqualFold(item[:len(alternateKeyPrefix)], alternateKeyPrefix) || !strings.HasSuffix(item, "')") {
 		return "", 0, false
 	}
-	folderID, ok = graphODataString(folder[len(alternateKeyPrefix) : len(folder)-2])
-	return folderID, 1, ok && folderID != ""
+	id, ok = graphODataString(item[len(alternateKeyPrefix) : len(item)-2])
+	return id, 1, ok && id != ""
 }
 
 func graphPathSegment(raw string) (string, bool) {
@@ -340,6 +351,14 @@ func mailMessagesDeltaScope(target, folderID string) graphContinuationScope {
 		host:           defaultGraphAPIHost,
 		collectionPath: graphUserCollectionPath(target, "mailFolders/"+url.PathEscape(folderID)+"/messages/delta"),
 	}
+}
+
+func calendarViewScope(target, calendarID string) graphContinuationScope {
+	path := "calendarView"
+	if calendarID != "" {
+		path = "calendars/" + url.PathEscape(calendarID) + "/" + path
+	}
+	return graphContinuationScope{host: defaultGraphAPIHost, collectionPath: graphUserCollectionPath(target, path)}
 }
 
 func calendarViewDeltaScope(target string) graphContinuationScope {
