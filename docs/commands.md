@@ -196,6 +196,10 @@ because raw MIME cannot carry the markers; with `--json` it prints the message
 
 ## Calendar
 
+`calendar events` and `calendar view` follow Graph continuation links up to
+`--top` events in total. A failed continuation returns an error instead of a
+partial list.
+
 ```bash
 olk calendar events [-d DAYS] [--after DATE] [--before DATE] [--calendar ID]
   [--body-format text|html]
