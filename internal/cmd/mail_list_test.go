@@ -144,6 +144,9 @@ func TestMailListAdmittedSelectorsSerialize(t *testing.T) {
 		{"bodyPreview", "bodyPreview", "Preview"},
 		{"categories", "categories", []any{"green"}},
 		{"conversationId", "conversationId", "conversation-id"},
+		{"internetMessageId", "internetMessageId", "<mail@example.com>"},
+		{"createdDateTime", "createdDateTime", "2026-07-28T10:29:00Z"},
+		{"lastModifiedDateTime", "lastModifiedDateTime", "2026-07-29T11:01:00Z"},
 		{"toRecipients", "to", []any{"recipient@example.com"}},
 		{"ccRecipients", "cc", []any{"cc@example.com"}},
 		{"bccRecipients", "bcc", []any{"bcc@example.com"}},
@@ -169,7 +172,7 @@ func TestMailListAdmittedSelectorsSerialize(t *testing.T) {
 func TestMailListWithoutSelectKeepsDefaultJSON(t *testing.T) {
 	_, output := runMailList(t, "--json")
 	message := firstJSONMessage(t, output)
-	want := []string{"bcc", "bodyPreview", "categories", "cc", "conversationId", "from", "hasAttachments", "id", "isRead", "receivedDateTime", "replyTo", "subject", "to"}
+	want := []string{"bcc", "bodyPreview", "categories", "cc", "conversationId", "createdDateTime", "from", "hasAttachments", "id", "internetMessageId", "isRead", "lastModifiedDateTime", "receivedDateTime", "replyTo", "subject", "to"}
 	if got := sortedJSONKeys(message); !reflect.DeepEqual(got, want) {
 		t.Errorf("default JSON keys = %v, want %v", got, want)
 	}
@@ -525,7 +528,10 @@ func graphMessageListResponse(req *http.Request) *http.Response {
 			"hasAttachments": true,
 			"bodyPreview": "Preview",
 			"categories": ["green"],
-			"conversationId": "conversation-id"
+			"conversationId": "conversation-id",
+			"internetMessageId": "<mail@example.com>",
+			"createdDateTime": "2026-07-28T10:29:00Z",
+			"lastModifiedDateTime": "2026-07-29T11:01:00Z"
 		}]
 	}`
 	return graphJSONResponse(req, body)
