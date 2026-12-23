@@ -37,7 +37,7 @@ func (c *MailDeltaCmd) Run(ctx *RunContext) error {
 	for i := range items {
 		m := &items[i]
 		rows = append(rows, []string{
-			outfmt.Truncate(outfmt.Sanitize(m.ID), 15),
+			mailDisplayID(ctx, outfmt.Sanitize(m.ID), 15),
 			changeLabel(m.Removed),
 			outfmt.Truncate(outfmt.Sanitize(m.From), 25),
 			outfmt.Truncate(outfmt.Sanitize(m.Subject), 40),
