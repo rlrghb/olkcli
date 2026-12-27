@@ -9,6 +9,7 @@ import (
 )
 
 func TestBuildArgv_AlwaysAppendsJSON(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "list")
 	argv, err := buildArgv(b, map[string]any{})
 	if err != nil {
@@ -23,6 +24,7 @@ func TestBuildArgv_AlwaysAppendsJSON(t *testing.T) {
 }
 
 func TestBuildArgv_Scalars(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "list")
 	// JSON numbers decode to float64.
 	argv, err := buildArgv(b, map[string]any{"top": float64(10), "from": "a@b.com", "unread": true})
@@ -39,6 +41,7 @@ func TestBuildArgv_Scalars(t *testing.T) {
 // A plain boolean is a switch: false leaves it off, so flags in an either-or
 // group, like mail mark's read and unread, can still be sent together.
 func TestBuildArgv_PlainBoolFalseOmitted(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "mark")
 	argv, err := buildArgv(b, map[string]any{"id": "M", "read": true, "unread": false})
 	if err != nil {
@@ -57,6 +60,7 @@ func TestBuildArgv_PlainBoolFalseOmitted(t *testing.T) {
 // Values reach the command as given: one beginning with "--" is text, not a
 // flag, and false clears a pointer flag instead of vanishing.
 func TestBuildArgv_ValuesSurviveParsing(t *testing.T) {
+	t.Parallel()
 	send := testBinding(t, "mail", "drafts", "create")
 	argv, err := buildArgv(send, map[string]any{"to": []any{"a@b.com"}, "subject": "--no-write is great", "body": "--force"})
 	if err != nil {
@@ -90,6 +94,7 @@ func TestBuildArgv_ValuesSurviveParsing(t *testing.T) {
 }
 
 func TestBuildArgv_SliceRepeats(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "send")
 	argv, err := buildArgv(b, map[string]any{
 		"to":      []any{"a@b.com", "c@d.com"},
@@ -104,6 +109,7 @@ func TestBuildArgv_SliceRepeats(t *testing.T) {
 }
 
 func TestBuildArgv_PositionalsAfterSeparator(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "get")
 	argv, err := buildArgv(b, map[string]any{"id": "AAMkABC"})
 	if err != nil {
@@ -124,6 +130,7 @@ func TestBuildArgv_PositionalsAfterSeparator(t *testing.T) {
 }
 
 func TestBuildArgv_MissingRequiredPositional(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "get")
 	if _, err := buildArgv(b, map[string]any{}); err == nil {
 		t.Error("expected error for missing required positional, got nil")
@@ -131,6 +138,7 @@ func TestBuildArgv_MissingRequiredPositional(t *testing.T) {
 }
 
 func TestSprintArg(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   any
 		want string
@@ -159,6 +167,7 @@ func indexOf(ss []string, s string) int {
 }
 
 func TestRejectUnknownArgs(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "list")
 	// A declared flag is accepted.
 	if err := rejectUnknownArgs(b, map[string]any{"top": float64(5)}); err != nil {
@@ -176,6 +185,7 @@ func TestRejectUnknownArgs(t *testing.T) {
 }
 
 func TestClassifyError(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		msg      string
 		wantCode string
@@ -204,6 +214,7 @@ func TestClassifyError(t *testing.T) {
 // A missing Exchange delegation is not a missing scope, and no re-login supplies
 // it. The action must not send an agent round that loop.
 func TestClassifyError_SendAsDeniedNamesTheExchangeGrants(t *testing.T) {
+	t.Parallel()
 	for _, msg := range []string{
 		// Graph naming the refusal outright.
 		"sending message from team@example.com: ErrorSendAsDenied",
@@ -237,6 +248,7 @@ func TestClassifyError_SendAsDeniedNamesTheExchangeGrants(t *testing.T) {
 // throttle into permission problems, and sends an agent to an administrator
 // instead of re-listing or backing off.
 func TestClassifyError_TheGrantHintAloneIsNotARefusal(t *testing.T) {
+	t.Parallel()
 	// The shape sharedMailboxError produces: the Graph failure, then a blank line,
 	// then the hint. Only the ordering and the literals matter to classification,
 	// so the wrapper prefix and the tail of the hint are abbreviated.
@@ -280,6 +292,7 @@ func TestClassifyError_TheGrantHintAloneIsNotARefusal(t *testing.T) {
 }
 
 func TestErrorResult_StructuredEnvelope(t *testing.T) {
+	t.Parallel()
 	res := errorResult("no account configured")
 	if !res.IsError {
 		t.Fatal("expected IsError")
@@ -301,6 +314,7 @@ func TestErrorResult_StructuredEnvelope(t *testing.T) {
 }
 
 func TestCapText(t *testing.T) {
+	t.Parallel()
 	if got := capText("short", 100); got != "short" {
 		t.Errorf("under-cap text mutated: %q", got)
 	}
@@ -312,6 +326,7 @@ func TestCapText(t *testing.T) {
 }
 
 func TestBuildArgv_ConciseReadTool(t *testing.T) {
+	t.Parallel()
 	b := testBinding(t, "mail", "list") // testBinding sets readOnly:true
 	argv, err := buildArgv(b, map[string]any{"concise": true})
 	if err != nil {
@@ -328,6 +343,7 @@ func TestBuildArgv_ConciseReadTool(t *testing.T) {
 }
 
 func TestRejectUnknownArgs_ConciseAllowedForReadOnly(t *testing.T) {
+	t.Parallel()
 	read := testBinding(t, "mail", "list") // readOnly:true
 	if err := rejectUnknownArgs(read, map[string]any{"concise": true}); err != nil {
 		t.Errorf("concise should be accepted on a read tool: %v", err)
@@ -339,6 +355,7 @@ func TestRejectUnknownArgs_ConciseAllowedForReadOnly(t *testing.T) {
 }
 
 func TestToolSelectorPredicate(t *testing.T) {
+	t.Parallel()
 	// nil when empty → caller treats as allow-all.
 	if toolSelectorPredicate(nil) != nil {
 		t.Error("no selectors should yield a nil predicate")
@@ -371,6 +388,7 @@ func TestToolSelectorPredicate(t *testing.T) {
 }
 
 func TestBuildMCPServer_AllowToolNarrows(t *testing.T) {
+	t.Parallel()
 	_, bindings, err := buildMCPServer(&mcpConfig{allowTool: toolSelectorPredicate([]string{"mail_*"})})
 	if err != nil {
 		t.Fatalf("buildMCPServer: %v", err)
@@ -386,6 +404,7 @@ func TestBuildMCPServer_AllowToolNarrows(t *testing.T) {
 }
 
 func TestBuildArgv_DestructiveForcesConfirmation(t *testing.T) {
+	t.Parallel()
 	del := &toolBinding{name: "mail_delete", path: []string{"mail", "delete"}, node: leafByPath(t, "mail", "delete"), tier: tierDestructive}
 	argv, err := buildArgv(del, map[string]any{"id": "AAA"})
 	if err != nil {
@@ -405,6 +424,7 @@ func TestBuildArgv_DestructiveForcesConfirmation(t *testing.T) {
 // The codes are the tool contract: an agent branches on them, so renaming one is
 // a breaking change and has to be a deliberate edit here as well.
 func TestClassificationCodesAreStable(t *testing.T) {
+	t.Parallel()
 	for got, want := range map[string]string{
 		codeUnauthenticated: "unauthenticated",
 		codeForbidden:       "forbidden",

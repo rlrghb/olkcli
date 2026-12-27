@@ -47,6 +47,7 @@ func logged(t *testing.T, status int, body io.ReadCloser) (resp *http.Response, 
 // Under --verbose a download cut off mid-body must still fail, not end cleanly
 // with what arrived.
 func TestVerboseKeepsBodyReadErrors(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusOK, http.StatusInternalServerError} {
 		resp, _ := logged(t, status, &failingBody{strings.NewReader("partial")})
 		data, err := io.ReadAll(resp.Body)
@@ -58,6 +59,7 @@ func TestVerboseKeepsBodyReadErrors(t *testing.T) {
 }
 
 func TestVerboseDumpsOnlyErrorBodiesAndKeepsThemWhole(t *testing.T) {
+	t.Parallel()
 	resp, log := logged(t, http.StatusOK, io.NopCloser(strings.NewReader("secret-file-bytes")))
 	defer resp.Body.Close()
 	if strings.Contains(log, "secret-file-bytes") {
@@ -88,6 +90,7 @@ func (b *trackedBody) Close() error { b.closed = true; return nil }
 // The retry handler drops a 429 or 5xx response without closing it, so the
 // logger closes every error body it reads.
 func TestVerboseClosesErrorBodies(t *testing.T) {
+	t.Parallel()
 	body := &trackedBody{Reader: strings.NewReader(strings.Repeat("e", verboseBodyLimit*2))}
 	resp, _ := logged(t, http.StatusServiceUnavailable, body)
 	defer resp.Body.Close()
@@ -102,6 +105,7 @@ func TestVerboseClosesErrorBodies(t *testing.T) {
 // A request to a pre-authenticated download or upload URL is logged without
 // its path or query, which carry the credential; Graph's own are logged whole.
 func TestVerboseRedactsPreauthenticatedURLs(t *testing.T) {
+	t.Parallel()
 	var log bytes.Buffer
 	m := &loggingMiddleware{out: &log}
 	for _, raw := range []string{
@@ -127,6 +131,7 @@ func TestVerboseRedactsPreauthenticatedURLs(t *testing.T) {
 
 // An error body past the cap ends in an error, not a clean EOF.
 func TestVerboseOversizedErrorBodyIsNotComplete(t *testing.T) {
+	t.Parallel()
 	resp, _ := logged(t, http.StatusBadRequest, io.NopCloser(strings.NewReader(strings.Repeat("e", maxErrorBody+10))))
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -139,6 +144,7 @@ func TestVerboseOversizedErrorBodyIsNotComplete(t *testing.T) {
 // pre-authenticated URL, so verbose output withholds them; Graph URLs lose
 // user info and credential-like query values.
 func TestVerboseWithholdsCredentialCarriers(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		url    string
 		status int
@@ -193,6 +199,7 @@ func TestVerboseWithholdsCredentialCarriers(t *testing.T) {
 // Transport errors are logged by kind; their text quotes the URL however it is
 // escaped.
 func TestVerboseTransportErrorsAreLoggedByKind(t *testing.T) {
+	t.Parallel()
 	var log bytes.Buffer
 	m := &loggingMiddleware{out: &log}
 	raw := `https://graph.microsoft.com/v1.0/me?access_token=SECRET-TOKEN&x="q"`

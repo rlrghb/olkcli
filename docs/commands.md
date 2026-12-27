@@ -58,7 +58,7 @@ olk mail folders delete ID_OR_PATH --force [--mailbox EMAIL]
 olk mail drafts list|create|send|delete|attach|update
 olk mail drafts create --to EMAIL --subject SUBJECT --body '<img src="cid:logo">' --html --inline logo=logo.png
 olk mail flag <ID> flagged|complete|notFlagged
-olk mail categorize <ID> --category NAME
+olk mail categorize <ID> --categories NAME [-c NAME ...]
 olk mail importance <ID> low|normal|high
 olk mail ooo get|set|off
 olk mail rules list|create|delete

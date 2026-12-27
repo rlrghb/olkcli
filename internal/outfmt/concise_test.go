@@ -12,6 +12,7 @@ type conciseSample struct {
 }
 
 func TestDropConcise_Slice(t *testing.T) {
+	t.Parallel()
 	in := []conciseSample{
 		{ID: "1", Subject: "a", Body: "big body one"},
 		{ID: "2", Subject: "b", Body: "big body two"},
@@ -32,6 +33,7 @@ func TestDropConcise_Slice(t *testing.T) {
 }
 
 func TestDropConcise_StructAndPointer(t *testing.T) {
+	t.Parallel()
 	s := conciseSample{ID: "1", Subject: "a", Body: "x"}
 	if out := dropConcise(s).(conciseSample); out.Body != "" || out.Subject != "a" {
 		t.Errorf("struct scrub wrong: %+v", out)
@@ -45,6 +47,7 @@ func TestDropConcise_StructAndPointer(t *testing.T) {
 }
 
 func TestPrintJSON_ConciseDropsBody(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	p := &Printer{Format: FormatJSON, Writer: &sb, Concise: true}
 	if err := p.PrintJSON([]conciseSample{{ID: "1", Subject: "a", Body: "secret big body"}}, 1, ""); err != nil {
@@ -71,6 +74,7 @@ type EmbedSample struct {
 }
 
 func TestDropConcise_RecursesIntoEmbedded(t *testing.T) {
+	t.Parallel()
 	in := []EmbedSample{{EmbedInner: EmbedInner{ID: "1", Body: "huge body"}, Removed: false}}
 	out := dropConcise(in).([]EmbedSample)
 	if out[0].Body != "" {
@@ -85,6 +89,7 @@ func TestDropConcise_RecursesIntoEmbedded(t *testing.T) {
 }
 
 func TestPrintDelta_JSONEnvelope(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	p := &Printer{Format: FormatJSON, Writer: &sb}
 	if err := p.PrintDelta(nil, nil, []EmbedSample{{EmbedInner: EmbedInner{ID: "1"}}}, 1, "TOKEN123", true); err != nil {

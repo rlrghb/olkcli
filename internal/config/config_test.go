@@ -73,6 +73,7 @@ func TestSaveLoad_RoundTrip(t *testing.T) {
 }
 
 func TestGetClient_DefaultsForUnknownAccount(t *testing.T) {
+	t.Parallel()
 	cfg := &Config{Clients: map[string]Client{}}
 	got := cfg.GetClient("nobody@example.com")
 	if got.ClientID != DefaultClientID {
@@ -84,6 +85,7 @@ func TestGetClient_DefaultsForUnknownAccount(t *testing.T) {
 }
 
 func TestRemoveAccount(t *testing.T) {
+	t.Parallel()
 	cfg := &Config{Clients: map[string]Client{}}
 	cfg.SetClient("alice@example.com", Client{ClientID: "cid-1"})
 	cfg.SetClient("bob@example.com", Client{ClientID: "cid-2"})
@@ -103,6 +105,7 @@ func TestRemoveAccount(t *testing.T) {
 }
 
 func TestRemoveAccount_PreservesUnrelatedDefault(t *testing.T) {
+	t.Parallel()
 	cfg := &Config{Clients: map[string]Client{}}
 	cfg.SetClient("alice@example.com", Client{ClientID: "cid-1"})
 	cfg.SetClient("bob@example.com", Client{ClientID: "cid-2"})
@@ -287,6 +290,7 @@ func TestLoad_RejectsMalformedJSON(t *testing.T) {
 }
 
 func TestConcurrentReadWrite_NoRace(t *testing.T) {
+	t.Parallel()
 	// Run with -race in CI to validate the sync.RWMutex guarding the Config fields.
 	cfg := &Config{Clients: map[string]Client{}}
 	cfg.SetClient("alice@example.com", Client{ClientID: "cid-1"})
