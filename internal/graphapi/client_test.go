@@ -27,6 +27,7 @@ func (p *stubPipeline) Next(req *http.Request, middlewareIndex int) (*http.Respo
 }
 
 func TestLoggingMiddlewareRedactsAuthorization(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	mw := &loggingMiddleware{out: &buf}
 
@@ -53,6 +54,7 @@ func TestLoggingMiddlewareRedactsAuthorization(t *testing.T) {
 }
 
 func TestLoggingMiddlewareBodyDumpOnlyOnError(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		status   int
