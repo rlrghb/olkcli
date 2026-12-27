@@ -25,6 +25,7 @@ var mailboxScopedUnawareTools = map[string]bool{
 // it is withheld under a launch mailbox — but this test still fails, so the
 // choice is made deliberately rather than inherited.
 func TestCuratedToolsAreClassifiedForMailboxScoping(t *testing.T) {
+	t.Parallel()
 	classes := []struct {
 		name  string
 		set   map[string]bool
@@ -68,6 +69,7 @@ func TestCuratedToolsAreClassifiedForMailboxScoping(t *testing.T) {
 // on the operator's own mailbox instead of the one the server was configured
 // for. Most commands now take the target; the few that cannot are withheld.
 func TestLaunchMailboxWithholdsToolsThatCannotHonourIt(t *testing.T) {
+	t.Parallel()
 	allow := func(names ...string) map[string]bool {
 		m := map[string]bool{}
 		for _, n := range names {
@@ -146,6 +148,7 @@ func TestLaunchMailboxWithholdsToolsThatCannotHonourIt(t *testing.T) {
 // ever registered in error, building its argv must still refuse rather than run
 // it against the wrong mailbox.
 func TestBuildArgv_RefusesAToolThatCannotHonourTheLaunchMailbox(t *testing.T) {
+	t.Parallel()
 	b := &toolBinding{
 		name: "people_search",
 		path: []string{"people", "search"},
@@ -182,6 +185,7 @@ func TestBuildArgv_RefusesAToolThatCannotHonourTheLaunchMailbox(t *testing.T) {
 // tools, and nothing carries a launch --force. That classification only holds
 // while no other curated command consults the flag, so check the sources.
 func TestNoNonDestructiveCuratedCommandConsultsForce(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("reading package directory: %v", err)

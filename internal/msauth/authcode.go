@@ -3,6 +3,7 @@ package msauth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -94,7 +95,7 @@ func newCallbackHandler(expectedState string, resultCh chan<- authCodeResult) ht
 		// State is a per-login random value; only Microsoft's redirect of
 		// this specific authorization request can know it. Entra includes it
 		// on error redirects too, so genuine denials pass this check.
-		if q.Get("state") != expectedState {
+		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(expectedState)) != 1 {
 			serve(w, http.StatusBadRequest, callbackErrorHTML)
 			return
 		}

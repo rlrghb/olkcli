@@ -6,6 +6,7 @@ import (
 )
 
 func TestResolveMailboxTarget_Empty(t *testing.T) {
+	t.Parallel()
 	got, err := resolveMailboxTarget("")
 	if err != nil {
 		t.Fatalf("empty input should be a no-op, got err: %v", err)
@@ -16,6 +17,7 @@ func TestResolveMailboxTarget_Empty(t *testing.T) {
 }
 
 func TestResolveMailboxTarget_TrimsWhitespace(t *testing.T) {
+	t.Parallel()
 	got, err := resolveMailboxTarget("   ")
 	if err != nil {
 		t.Fatalf("whitespace-only input should be treated as empty, got err: %v", err)
@@ -26,6 +28,7 @@ func TestResolveMailboxTarget_TrimsWhitespace(t *testing.T) {
 }
 
 func TestResolveMailboxTarget_Valid(t *testing.T) {
+	t.Parallel()
 	got, err := resolveMailboxTarget("boss@example.com")
 	if err != nil {
 		t.Fatalf("valid email should pass, got err: %v", err)
@@ -36,6 +39,7 @@ func TestResolveMailboxTarget_Valid(t *testing.T) {
 }
 
 func TestResolveMailboxTarget_ApostropheAndExtUPN(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		"O'Brien@example.com",
 		"alice_example.com#EXT#@contoso.onmicrosoft.com",
@@ -54,6 +58,7 @@ func TestResolveMailboxTarget_ApostropheAndExtUPN(t *testing.T) {
 }
 
 func TestResolveMailboxTarget_TrimsAroundValid(t *testing.T) {
+	t.Parallel()
 	got, err := resolveMailboxTarget("  boss@example.com  ")
 	if err != nil {
 		t.Fatalf("trimmed valid email should pass, got err: %v", err)
@@ -64,6 +69,7 @@ func TestResolveMailboxTarget_TrimsAroundValid(t *testing.T) {
 }
 
 func TestResolveMailboxTarget_Invalid(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		"not-an-email",
 		"@example.com",
@@ -84,6 +90,7 @@ func TestResolveMailboxTarget_Invalid(t *testing.T) {
 }
 
 func TestBuildMailFilter_Empty(t *testing.T) {
+	t.Parallel()
 	got, err := buildMailFilter(false, "", "", "")
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -94,6 +101,7 @@ func TestBuildMailFilter_Empty(t *testing.T) {
 }
 
 func TestBuildMailFilter_UnreadOnly(t *testing.T) {
+	t.Parallel()
 	got, err := buildMailFilter(true, "", "", "")
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -104,6 +112,7 @@ func TestBuildMailFilter_UnreadOnly(t *testing.T) {
 }
 
 func TestBuildMailFilter_FromValid(t *testing.T) {
+	t.Parallel()
 	got, err := buildMailFilter(false, "alice@example.com", "", "")
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -114,6 +123,7 @@ func TestBuildMailFilter_FromValid(t *testing.T) {
 }
 
 func TestBuildMailFilter_FromInvalid(t *testing.T) {
+	t.Parallel()
 	_, err := buildMailFilter(false, "not-an-email", "", "")
 	if err == nil {
 		t.Fatalf("invalid email should fail")
@@ -124,6 +134,7 @@ func TestBuildMailFilter_FromInvalid(t *testing.T) {
 }
 
 func TestBuildMailFilter_QuotesEscaped(t *testing.T) {
+	t.Parallel()
 	// OData escapes single quotes by doubling them. An apostrophe in the local
 	// part of an email is valid; ensure quotes get doubled to prevent injection.
 	got, err := buildMailFilter(false, "o'connor@example.com", "", "")
@@ -137,6 +148,7 @@ func TestBuildMailFilter_QuotesEscaped(t *testing.T) {
 }
 
 func TestBuildMailFilter_DateRange(t *testing.T) {
+	t.Parallel()
 	got, err := buildMailFilter(false, "", "2026-01-15", "2026-02-15T10:30:00Z")
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -153,6 +165,7 @@ func TestBuildMailFilter_DateRange(t *testing.T) {
 }
 
 func TestBuildMailFilter_InvalidAfter(t *testing.T) {
+	t.Parallel()
 	_, err := buildMailFilter(false, "", "yesterday", "")
 	if err == nil {
 		t.Fatalf("invalid --after should fail")
@@ -163,6 +176,7 @@ func TestBuildMailFilter_InvalidAfter(t *testing.T) {
 }
 
 func TestBuildMailFilter_InvalidBefore(t *testing.T) {
+	t.Parallel()
 	_, err := buildMailFilter(false, "", "", "tomorrow")
 	if err == nil {
 		t.Fatalf("invalid --before should fail")
@@ -173,6 +187,7 @@ func TestBuildMailFilter_InvalidBefore(t *testing.T) {
 }
 
 func TestBuildMailFilter_AllCombined(t *testing.T) {
+	t.Parallel()
 	got, err := buildMailFilter(true, "alice@example.com", "2026-01-15", "2026-02-15")
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -191,6 +206,7 @@ func TestBuildMailFilter_AllCombined(t *testing.T) {
 }
 
 func TestParseDateTime(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		in      string

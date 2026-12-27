@@ -10,6 +10,7 @@ import (
 )
 
 func TestIsDeniedIP(t *testing.T) {
+	t.Parallel()
 	denied := []string{
 		"127.0.0.1", "::1", // loopback
 		"10.0.0.5", "192.168.1.1", "172.16.0.1", // RFC1918
@@ -35,6 +36,7 @@ func TestIsDeniedIP(t *testing.T) {
 }
 
 func TestValidateGraphURL_HostAndScheme(t *testing.T) {
+	t.Parallel()
 	bad := []string{
 		"http://graph.microsoft.com/x",           // non-https
 		"https://evil.com/x",                     // untrusted host
@@ -53,6 +55,7 @@ func TestValidateGraphURL_HostAndScheme(t *testing.T) {
 }
 
 func TestValidateGraphURLWithProxy(t *testing.T) {
+	t.Parallel()
 	proxyURL, _ := url.Parse("http://127.0.0.1:8888")
 	withProxy := func(*http.Request) (*url.URL, error) { return proxyURL, nil }
 
@@ -73,6 +76,7 @@ func TestValidateGraphURLWithProxy(t *testing.T) {
 }
 
 func TestHardenedDownloadClient_ProxyRoutingAndDirectSSRF(t *testing.T) {
+	t.Parallel()
 	// Loopback proxy server (simulates an enterprise proxy on a private IP).
 	proxied := false
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
