@@ -3,6 +3,7 @@ package graphapi
 import "testing"
 
 func TestRedactHeader(t *testing.T) {
+	t.Parallel()
 	for _, k := range []string{"Authorization", "authorization", "Set-Cookie", "Cookie", "WWW-Authenticate", "Location", "Proxy-Authorization"} {
 		if got := redactHeader(k, []string{"secret-value"}); got != "<redacted>" {
 			t.Errorf("redactHeader(%q) = %q, want <redacted>", k, got)

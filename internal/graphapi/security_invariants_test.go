@@ -27,6 +27,7 @@ var readOnlyMutationException = map[string]bool{
 // cannot silently regress when a new mutation is added. This caught three
 // unguarded methods (MarkMessage, CopyDriveItem, ToggleChecklistItem).
 func TestEveryMutationIsGuarded(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +103,7 @@ var jsonNameRe = regexp.MustCompile(`json:"([^",]+)`)
 // outside the [UNTRUSTED] markers. Input structs have no json tags, so they're
 // naturally excluded.
 func TestProseFieldsAreUntrusted(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
