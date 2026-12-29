@@ -172,7 +172,7 @@ func (c *CalendarGetCmd) Run(ctx *RunContext) error {
 }
 
 type CalendarCreateCmd struct {
-	RecurrenceEnd   string   `help:"Inclusive final local date for finite weekly recurrence" name:"recurrence-end"`
+	RecurrenceEnd   string   `help:"Inclusive final local date for weekly recurrence (requires RFC3339 --start and --end with offsets or Z)" name:"recurrence-end"`
 	Subject         string   `help:"Event subject" required:"" short:"s"`
 	Start           string   `help:"Start time (ISO 8601)" required:""`
 	End             string   `help:"End time (ISO 8601)" required:""`
@@ -199,16 +199,15 @@ func (c *CalendarCreateCmd) Run(ctx *RunContext) error {
 	if err != nil {
 		return err
 	}
-	client, err := ctx.GraphClient()
-	if err != nil {
-		return err
+	parse := parseTime
+	if c.RecurrenceEnd != "" {
+		parse = parseWeeklyTime
 	}
-
-	start, err := parseTime(c.Start)
+	start, err := parse(c.Start)
 	if err != nil {
 		return fmt.Errorf("invalid --start: %w", err)
 	}
-	end, err := parseTime(c.End)
+	end, err := parse(c.End)
 	if err != nil {
 		return fmt.Errorf("invalid --end: %w", err)
 	}
@@ -236,13 +235,16 @@ func (c *CalendarCreateCmd) Run(ctx *RunContext) error {
 		TransactionID: c.TransactionID, ReminderOn: reminderOn, ReminderMinutes: c.ReminderMinutes, Body: body,
 	}
 	if ctx.Flags.DryRun {
+		startText, endText := c.Start, c.End
 		if c.RecurrenceEnd != "" {
-			if _, _, err := opts.WeeklyRange(); err != nil {
+			weekly, err := opts.WeeklyRange()
+			if err != nil {
 				return err
 			}
-			fmt.Printf("Weekly through %s (%s)\n", c.RecurrenceEnd, outfmt.Sanitize(c.EventTimeZone))
+			startText, endText = weekly.Start.Format(time.RFC3339), weekly.End.Format(time.RFC3339)
+			fmt.Printf("Weekly on %s through %s (%s)\n", weekly.Start.Weekday(), weekly.Last.Format(time.DateOnly), outfmt.Sanitize(c.EventTimeZone))
 		}
-		fmt.Printf("Would create event:\n  Subject: %s\n  Start: %s\n  End: %s\n", outfmt.Sanitize(c.Subject), c.Start, c.End)
+		fmt.Printf("Would create event:\n  Subject: %s\n  Start: %s\n  End: %s\n", outfmt.Sanitize(c.Subject), startText, endText)
 		printDryRunMailbox(target)
 		if c.Calendar != "" {
 			fmt.Printf("  Calendar: %s\n", outfmt.Sanitize(c.Calendar))
@@ -254,6 +256,11 @@ func (c *CalendarCreateCmd) Run(ctx *RunContext) error {
 			fmt.Printf("  Body: %s\n", outfmt.Sanitize(*c.Body))
 		}
 		return nil
+	}
+
+	client, err := ctx.GraphClient()
+	if err != nil {
+		return err
 	}
 
 	event, err := client.CreateEvent(ctx.Ctx, target, opts)
@@ -509,6 +516,14 @@ func (c *CalendarCalendarsCmd) Run(ctx *RunContext) error {
 	}
 
 	return printer.Print(headers, rows, calendars, len(calendars), "")
+}
+
+func parseWeeklyTime(s string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("finite weekly events require an RFC3339 timestamp with an explicit offset or Z (e.g. 2030-01-15T09:00:00-05:00)")
+	}
+	return t, nil
 }
 
 func parseTime(s string) (time.Time, error) {

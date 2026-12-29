@@ -256,21 +256,27 @@ func verifyCalendarBody(events []CalendarEvent, preference BodyPreference) error
 	return nil
 }
 
+// WeeklySchedule holds the first occurrence in the event zone and the inclusive final date.
+type WeeklySchedule struct {
+	Start, End, Last time.Time
+}
+
 // WeeklyRange validates the local dates for a finite weekly appointment.
 // The CLI also calls it for previews, which never submit a create request.
-func (opts *CreateEventOptions) WeeklyRange() (*time.Location, time.Time, error) {
+func (opts *CreateEventOptions) WeeklyRange() (WeeklySchedule, error) {
 	if opts.Recurrence != "weekly" || opts.TimeZone == "" || opts.TimeZone == "Local" || opts.IsAllDay || len(opts.Attendees) > 0 {
-		return nil, time.Time{}, fmt.Errorf("--recurrence-end requires a timed weekly event, a named time zone and no attendees")
+		return WeeklySchedule{}, fmt.Errorf("--recurrence-end requires a timed weekly event, a named time zone and no attendees")
 	}
 	zone, err := time.LoadLocation(opts.TimeZone)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("invalid event time zone: %w", err)
+		return WeeklySchedule{}, fmt.Errorf("invalid event time zone: %w", err)
 	}
+	start := opts.Start.In(zone)
 	last, err := time.Parse(time.DateOnly, opts.RecurrenceEnd)
-	if err != nil || opts.RecurrenceEnd < opts.Start.In(zone).Format(time.DateOnly) {
-		return nil, time.Time{}, fmt.Errorf("invalid --recurrence-end")
+	if err != nil || opts.RecurrenceEnd < start.Format(time.DateOnly) {
+		return WeeklySchedule{}, fmt.Errorf("invalid --recurrence-end")
 	}
-	return zone, last, nil
+	return WeeklySchedule{Start: start, End: opts.End.In(zone), Last: last}, nil
 }
 
 func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEventOptions) (*CalendarEvent, error) {
@@ -300,15 +306,15 @@ func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEve
 	startStr, endStr := eventBoundary(start, opts.IsAllDay), eventBoundary(opts.End, opts.IsAllDay)
 	var last time.Time
 	if opts.RecurrenceEnd != "" {
-		zone, date, err := opts.WeeklyRange()
+		weekly, err := opts.WeeklyRange()
 		if err != nil {
 			return nil, err
 		}
-		last = date
+		last = weekly.Last
 		// Graph uses the local weekday and wall time across daylight saving changes.
-		start = start.In(zone)
+		start = weekly.Start
 		const localLayout = "2006-01-02T15:04:05"
-		startStr, endStr = start.Format(localLayout), opts.End.In(zone).Format(localLayout)
+		startStr, endStr = start.Format(localLayout), weekly.End.Format(localLayout)
 	} else if err := validateEventTimeZone(opts.TimeZone); err != nil {
 		return nil, err
 	}

@@ -229,9 +229,11 @@ returns those fields. `createdDateTime` and `lastModifiedDateTime` may be
 unavailable on calendar-view endpoints because Graph does not support selecting
 them there.
 
-For a weekly appointment with a final date, give the first occurrence
-with explicit offsets and name the time zone that sets the local weekday
-and time across daylight saving changes. The end date is inclusive.
+For weekly appointments with `--recurrence-end`, both `--start` and `--end`
+must be RFC3339 timestamps with an explicit offset or `Z`. The first occurrence
+is converted to `--event-timezone`, which sets the local weekday and time
+across daylight saving changes. Use `--dry-run` to check the local times.
+The end date is inclusive.
 Omitting `--recurrence-end` keeps the existing open-ended schedule.
 
 ```bash
