@@ -20,7 +20,7 @@ type ConfigSetCmd struct {
 	Value string `arg:"" help:"Value to set"`
 }
 
-func (c *ConfigSetCmd) Run(_ *RunContext) error {
+func (c *ConfigSetCmd) Run(ctx *RunContext) error {
 	switch c.Key {
 	case "timezone":
 		if _, err := time.LoadLocation(c.Value); err != nil {
@@ -35,6 +35,10 @@ func (c *ConfigSetCmd) Run(_ *RunContext) error {
 		return nil
 	}); err != nil {
 		return fmt.Errorf("saving config: %w", err)
+	}
+
+	if ctx.Flags.JSON {
+		return ctx.Printer().PrintJSON(map[string]string{"timezone": c.Value}, 1, "")
 	}
 
 	fmt.Printf("%s = %s\n", c.Key, outfmt.Sanitize(c.Value))
@@ -55,6 +59,9 @@ func (c *ConfigGetCmd) Run(ctx *RunContext) error {
 	switch c.Key {
 	case "timezone":
 		v := cfg.GetTimezone()
+		if ctx.Flags.JSON {
+			return ctx.Printer().PrintJSON(map[string]string{"timezone": v}, 1, "")
+		}
 		if v == "" {
 			v = "Local (not set)"
 		}
