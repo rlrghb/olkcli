@@ -200,6 +200,20 @@ func parseMailSelect(selectFields SelectFields) ([]string, error) {
 	return fields, nil
 }
 
+// mailDisplayID keeps IDs complete in machine-readable output and when the
+// user explicitly selects the ID column. The default table stays compact.
+func mailDisplayID(ctx *RunContext, id string, tableWidth int) string {
+	if ctx.Flags.Plain {
+		return id
+	}
+	for field := range strings.SplitSeq(ctx.Flags.Select.Value, ",") {
+		if strings.EqualFold(strings.TrimSpace(field), "id") {
+			return id
+		}
+	}
+	return outfmt.Truncate(id, tableWidth)
+}
+
 // printMessageList renders a slice of messages as JSON (full structs) or an
 // aligned table, shared by mail list, mail batch, and mail thread.
 func printMessageList(ctx *RunContext, messages []graphapi.MailMessage) error {
@@ -223,7 +237,7 @@ func printMessageList(ctx *RunContext, messages []graphapi.MailMessage) error {
 		}
 		subject := outfmt.Truncate(m.Subject, 60)
 		date := outfmt.Truncate(outfmt.ConvertTime(m.ReceivedAt, loc), 16)
-		id := outfmt.Truncate(m.ID, 15)
+		id := mailDisplayID(ctx, m.ID, 15)
 		rows = append(rows, []string{id, m.From, subject, date, read, attach})
 	}
 
