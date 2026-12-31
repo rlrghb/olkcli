@@ -7,18 +7,25 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/rlrghb/olkcli/internal/config"
 )
 
 // connectE2E wires an in-memory client session to a freshly built server.
 func connectE2E(t *testing.T, writes ...string) *mcp.ClientSession {
 	t.Helper()
-	ctx := context.Background()
 
 	aw := map[string]bool{}
 	for _, w := range writes {
 		aw[w] = true
 	}
-	srv, _, err := buildMCPServer(&mcpConfig{allowWrite: aw})
+	return connectMCPTestServer(t, &mcpConfig{allowWrite: aw})
+}
+
+func connectMCPTestServer(t *testing.T, cfg *mcpConfig) *mcp.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	srv, _, err := buildMCPServer(cfg)
 	if err != nil {
 		t.Fatalf("buildMCPServer: %v", err)
 	}
@@ -96,6 +103,38 @@ func TestE2E_CallVersion(t *testing.T) {
 	if strings.TrimSpace(resultText(res)) == "" {
 		t.Error("version call returned empty content")
 	}
+}
+
+func TestE2E_MailListWrapsInternetMessageID(t *testing.T) {
+	t.Setenv("OLK_CONFIG_DIR", t.TempDir())
+	t.Setenv("OLK_WRAP_UNTRUSTED", "false")
+	const email = "test@example.com"
+	cache := &mcpCache{
+		cfg:    &config.Config{DefaultAccount: email},
+		store:  &memSecretsStore{data: map[string]string{}},
+		client: testMailListClient(t, graphInternetMessageIDResponse),
+		clientKey: clientKey{
+			email:    email,
+			clientID: config.DefaultClientID,
+			tenantID: config.DefaultTenantID,
+		},
+	}
+	cs := connectMCPTestServer(t, &mcpConfig{env: callEnv{
+		cache:        cache,
+		selectFields: SelectFields{Value: "id,internetMessageId", Set: true},
+	}})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "mail_list"})
+	if err != nil {
+		t.Fatalf("CallTool(mail_list): %v", err)
+	}
+	output := resultText(res)
+	if res.IsError {
+		t.Fatalf("mail_list tool failed: %s", output)
+	}
+	assertInternetMessageIDOutput(t, output, true, true)
 }
 
 // TestE2E_ErrorPath confirms the IsError contract: a command that needs an

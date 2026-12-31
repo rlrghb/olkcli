@@ -73,7 +73,7 @@ type mailListJSONMessage struct {
 	BodyPreview       *string   `json:"bodyPreview,omitempty" untrusted:"true" concise:"omit"`
 	Categories        *[]string `json:"categories,omitempty"`
 	ConversationID    *string   `json:"conversationId,omitempty"`
-	InternetMessageID *string   `json:"internetMessageId,omitempty"`
+	InternetMessageID *string   `json:"internetMessageId,omitempty" untrusted:"true"`
 	CreatedAt         *string   `json:"createdDateTime,omitempty"`
 	ModifiedAt        *string   `json:"lastModifiedDateTime,omitempty"`
 }
