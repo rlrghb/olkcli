@@ -42,10 +42,10 @@ func (c *DriveGetCmd) Run(ctx *RunContext) error {
 		// Every column is always present so TSV positions stay stable.
 		size, mimeType, children := "", "", ""
 		if item.ItemType == driveItemTypeFile {
-			size = formatBytes(item.Size)
+			size = formatOptionalBytes(item.Size, item.HasSize)
 			mimeType = item.MimeType
 		}
-		if item.ItemType == driveItemTypeFolder && item.ChildCount > 0 {
+		if item.ItemType == driveItemTypeFolder && item.HasChildCount {
 			children = fmt.Sprintf("%d", item.ChildCount)
 		}
 		headers := []string{"ID", "NAME", "TYPE", "SIZE", "MIME", "CHILDREN", "CREATED", "MODIFIED", "CREATED BY", "MODIFIED BY", "PARENT", "URL"}

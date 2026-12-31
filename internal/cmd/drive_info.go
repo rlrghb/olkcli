@@ -35,9 +35,9 @@ func (c *DriveInfoCmd) Run(ctx *RunContext) error {
 			drive.DriveType,
 			drive.OwnerName,
 			drive.OwnerEmail,
-			formatBytes(drive.QuotaUsed),
-			formatBytes(drive.QuotaTotal),
-			formatBytes(drive.QuotaRemaining),
+			formatOptionalBytes(drive.QuotaUsed, drive.HasQuotaUsed),
+			formatOptionalBytes(drive.QuotaTotal, drive.HasQuotaTotal),
+			formatOptionalBytes(drive.QuotaRemaining, drive.HasQuotaRemaining),
 			drive.QuotaState,
 			drive.WebURL,
 		}
@@ -61,4 +61,11 @@ func (c *DriveInfoCmd) Run(ctx *RunContext) error {
 		fmt.Printf("URL:       %s\n", outfmt.Sanitize(drive.WebURL))
 	}
 	return nil
+}
+
+func formatOptionalBytes(bytes int64, present bool) string {
+	if !present {
+		return ""
+	}
+	return formatBytes(bytes)
 }
