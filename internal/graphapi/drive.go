@@ -28,6 +28,11 @@ type DriveInfo struct {
 	OwnerName      string `json:"ownerName,omitempty"`
 	OwnerEmail     string `json:"ownerEmail,omitempty"`
 	WebURL         string `json:"webUrl"`
+
+	// Preserve which quota sizes Graph returned for the detail columns.
+	HasQuotaTotal     bool `json:"-"`
+	HasQuotaUsed      bool `json:"-"`
+	HasQuotaRemaining bool `json:"-"`
 }
 
 // DriveItem is a simplified drive item for output.
@@ -45,6 +50,9 @@ type DriveItem struct {
 	ChildCount  int32  `json:"childCount,omitempty"`
 	CreatedBy   string `json:"createdBy,omitempty" untrusted:"true"`
 	ModifiedBy  string `json:"modifiedBy,omitempty" untrusted:"true"`
+
+	HasSize       bool `json:"-"`
+	HasChildCount bool `json:"-"`
 }
 
 // DriveItemVersion is a simplified version entry for output.
@@ -77,14 +85,17 @@ func convertDrive(d models.Driveable) DriveInfo {
 		info.DriveType = *d.GetDriveType()
 	}
 	if q := d.GetQuota(); q != nil {
-		if q.GetTotal() != nil {
-			info.QuotaTotal = *q.GetTotal()
+		if total := q.GetTotal(); total != nil {
+			info.QuotaTotal = *total
+			info.HasQuotaTotal = true
 		}
-		if q.GetUsed() != nil {
-			info.QuotaUsed = *q.GetUsed()
+		if used := q.GetUsed(); used != nil {
+			info.QuotaUsed = *used
+			info.HasQuotaUsed = true
 		}
-		if q.GetRemaining() != nil {
-			info.QuotaRemaining = *q.GetRemaining()
+		if remaining := q.GetRemaining(); remaining != nil {
+			info.QuotaRemaining = *remaining
+			info.HasQuotaRemaining = true
 		}
 		if q.GetState() != nil {
 			info.QuotaState = *q.GetState()
@@ -120,13 +131,15 @@ func convertDriveItem(d models.DriveItemable) DriveItem {
 	if d.GetName() != nil {
 		item.Name = *d.GetName()
 	}
-	if d.GetSize() != nil {
-		item.Size = *d.GetSize()
+	if size := d.GetSize(); size != nil {
+		item.Size = *size
+		item.HasSize = true
 	}
-	if d.GetFolder() != nil {
+	if folder := d.GetFolder(); folder != nil {
 		item.ItemType = "folder"
-		if d.GetFolder().GetChildCount() != nil {
-			item.ChildCount = *d.GetFolder().GetChildCount()
+		if childCount := folder.GetChildCount(); childCount != nil {
+			item.ChildCount = *childCount
+			item.HasChildCount = true
 		}
 	} else if d.GetFile() != nil {
 		item.ItemType = "file"

@@ -138,6 +138,23 @@ func TestFieldSelection_UnknownFieldIgnored(t *testing.T) {
 	}
 }
 
+func TestFieldSelectionNoMatchingColumns(t *testing.T) {
+	t.Parallel()
+	for _, format := range []Format{FormatPlain, FormatTable} {
+		for _, selectFields := range []string{"conversationId", "bad,missing", "  , "} {
+			var buf bytes.Buffer
+			p := &Printer{Format: format, Writer: &buf, Select: selectFields}
+			err := p.Print([]string{"ID", "SUBJECT"}, [][]string{{"1", "hello"}}, nil, 1, "")
+			if err == nil || !strings.Contains(err.Error(), "--select") || !strings.Contains(err.Error(), "ID, SUBJECT") {
+				t.Errorf("format %v, select %q: want error listing available columns, got %v", format, selectFields, err)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("format %v, select %q: unexpected output %q", format, selectFields, buf.String())
+			}
+		}
+	}
+}
+
 func TestPrint_Dispatches(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

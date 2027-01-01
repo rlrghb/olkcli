@@ -196,6 +196,10 @@ because raw MIME cannot carry the markers; with `--json` it prints the message
 
 ## Calendar
 
+`calendar events` and `calendar view` follow Graph continuation links up to
+`--top` events in total. A failed continuation returns an error instead of a
+partial list.
+
 ```bash
 olk calendar events [-d DAYS] [--after DATE] [--before DATE] [--calendar ID]
   [--body-format text|html]
@@ -274,6 +278,12 @@ olk drive search <QUERY>
 olk drive upload|download|mkdir|cp|mv|rm|share|versions|info
 olk people search <QUERY>
 ```
+
+Use `olk drive get <ID> --plain --select id,name` for a single tab-separated row.
+Without `--select`, `--plain` uses these columns in order. Missing details leave an empty cell.
+
+- `drive get` uses `ID, NAME, TYPE, SIZE, MIME, CHILDREN, CREATED, MODIFIED, CREATED BY, MODIFIED BY, PARENT, URL`.
+- `drive info` uses `ID, NAME, TYPE, OWNER, EMAIL, USED, TOTAL, REMAINING, STATE, URL`.
 
 ## Sync and configuration
 
