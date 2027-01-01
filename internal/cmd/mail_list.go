@@ -27,52 +27,55 @@ const defaultMailListFolder = "inbox"
 // graphapi.MailMessage; accepting a Graph field that list output cannot render
 // would otherwise produce a silently incomplete JSON object.
 var mailListSelectableFields = map[string]bool{
-	"id":               true,
-	"subject":          true,
-	"from":             true,
-	"toRecipients":     true,
-	"ccRecipients":     true,
-	"bccRecipients":    true,
-	"replyTo":          true,
-	"receivedDateTime": true,
-	"isRead":           true,
-	"hasAttachments":   true,
-	"bodyPreview":      true,
-	"categories":       true,
-	"conversationId":   true,
+	"id":                   true,
+	"subject":              true,
+	"from":                 true,
+	"toRecipients":         true,
+	"ccRecipients":         true,
+	"bccRecipients":        true,
+	"replyTo":              true,
+	"receivedDateTime":     true,
+	"isRead":               true,
+	"hasAttachments":       true,
+	"bodyPreview":          true,
+	"categories":           true,
+	"conversationId":       true,
+	"internetMessageId":    true,
+	"createdDateTime":      true,
+	"lastModifiedDateTime": true,
 }
 
 // unsupportedMailListSelectors are valid Graph message selectors that list
 // output does not represent. Rejecting them makes the command's select
 // contract honest instead of fetching fields that would disappear in output.
 var unsupportedMailListSelectors = map[string]bool{
-	"body":                 true,
-	"importance":           true,
-	"parentFolderId":       true,
-	"sender":               true,
-	"flag":                 true,
-	"internetMessageId":    true,
-	"createdDateTime":      true,
-	"lastModifiedDateTime": true,
+	"body":           true,
+	"importance":     true,
+	"parentFolderId": true,
+	"sender":         true,
+	"flag":           true,
 }
 
 // mailListJSONMessage preserves MailMessage's output tags while allowing a
 // selector to omit every unrequested field. Pointer fields retain selected
 // zero values, whereas --concise can still zero tagged fields for omission.
 type mailListJSONMessage struct {
-	ID             *string   `json:"id,omitempty"`
-	Subject        *string   `json:"subject,omitempty" untrusted:"true"`
-	From           *string   `json:"from,omitempty" untrusted:"true"`
-	To             *[]string `json:"to,omitempty" untrusted:"true"`
-	Cc             *[]string `json:"cc,omitempty" untrusted:"true"`
-	Bcc            *[]string `json:"bcc,omitempty" untrusted:"true"`
-	ReplyTo        *[]string `json:"replyTo,omitempty" untrusted:"true"`
-	ReceivedAt     *string   `json:"receivedDateTime,omitempty"`
-	IsRead         *bool     `json:"isRead,omitempty"`
-	HasAttachments *bool     `json:"hasAttachments,omitempty"`
-	BodyPreview    *string   `json:"bodyPreview,omitempty" untrusted:"true" concise:"omit"`
-	Categories     *[]string `json:"categories,omitempty"`
-	ConversationID *string   `json:"conversationId,omitempty"`
+	ID                *string   `json:"id,omitempty"`
+	Subject           *string   `json:"subject,omitempty" untrusted:"true"`
+	From              *string   `json:"from,omitempty" untrusted:"true"`
+	To                *[]string `json:"to,omitempty" untrusted:"true"`
+	Cc                *[]string `json:"cc,omitempty" untrusted:"true"`
+	Bcc               *[]string `json:"bcc,omitempty" untrusted:"true"`
+	ReplyTo           *[]string `json:"replyTo,omitempty" untrusted:"true"`
+	ReceivedAt        *string   `json:"receivedDateTime,omitempty"`
+	IsRead            *bool     `json:"isRead,omitempty"`
+	HasAttachments    *bool     `json:"hasAttachments,omitempty"`
+	BodyPreview       *string   `json:"bodyPreview,omitempty" untrusted:"true" concise:"omit"`
+	Categories        *[]string `json:"categories,omitempty"`
+	ConversationID    *string   `json:"conversationId,omitempty"`
+	InternetMessageID *string   `json:"internetMessageId,omitempty" untrusted:"true"`
+	CreatedAt         *string   `json:"createdDateTime,omitempty"`
+	ModifiedAt        *string   `json:"lastModifiedDateTime,omitempty"`
 }
 
 func (c *MailListCmd) Run(ctx *RunContext) error {
@@ -200,6 +203,20 @@ func parseMailSelect(selectFields SelectFields) ([]string, error) {
 	return fields, nil
 }
 
+// mailDisplayID keeps IDs complete in machine-readable output and when the
+// user explicitly selects the ID column. The default table stays compact.
+func mailDisplayID(ctx *RunContext, id string, tableWidth int) string {
+	if ctx.Flags.Plain {
+		return id
+	}
+	for field := range strings.SplitSeq(ctx.Flags.Select.Value, ",") {
+		if strings.EqualFold(strings.TrimSpace(field), "id") {
+			return id
+		}
+	}
+	return outfmt.Truncate(id, tableWidth)
+}
+
 // printMessageList renders a slice of messages as JSON (full structs) or an
 // aligned table, shared by mail list, mail batch, and mail thread.
 func printMessageList(ctx *RunContext, messages []graphapi.MailMessage) error {
@@ -223,7 +240,7 @@ func printMessageList(ctx *RunContext, messages []graphapi.MailMessage) error {
 		}
 		subject := outfmt.Truncate(m.Subject, 60)
 		date := outfmt.Truncate(outfmt.ConvertTime(m.ReceivedAt, loc), 16)
-		id := outfmt.Truncate(m.ID, 15)
+		id := mailDisplayID(ctx, m.ID, 15)
 		rows = append(rows, []string{id, m.From, subject, date, read, attach})
 	}
 
@@ -269,6 +286,12 @@ func projectMailMessage(message *graphapi.MailMessage, selected []string) mailLi
 			projected.Categories = &message.Categories
 		case "conversationId":
 			projected.ConversationID = &message.ConversationID
+		case "internetMessageId":
+			projected.InternetMessageID = &message.InternetMessageID
+		case "createdDateTime":
+			projected.CreatedAt = &message.CreatedAt
+		case "lastModifiedDateTime":
+			projected.ModifiedAt = &message.ModifiedAt
 		}
 	}
 	return projected

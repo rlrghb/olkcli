@@ -49,7 +49,7 @@ func (c *MailDraftsListCmd) Run(ctx *RunContext) error {
 	rows := make([][]string, 0, len(drafts))
 	for i := range drafts {
 		d := &drafts[i]
-		id := outfmt.Truncate(d.ID, 15)
+		id := mailDisplayID(ctx, d.ID, 15)
 		subject := outfmt.Truncate(d.Subject, 60)
 		to := outfmt.Truncate(strings.Join(d.To, ", "), 40)
 		cc := outfmt.Truncate(strings.Join(d.Cc, ", "), 40)
