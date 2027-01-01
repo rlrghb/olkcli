@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -144,6 +145,9 @@ func TestMailListAdmittedSelectorsSerialize(t *testing.T) {
 		{"bodyPreview", "bodyPreview", "Preview"},
 		{"categories", "categories", []any{"green"}},
 		{"conversationId", "conversationId", "conversation-id"},
+		{"internetMessageId", "internetMessageId", "<mail@example.com>"},
+		{"createdDateTime", "createdDateTime", "2026-07-28T10:29:00Z"},
+		{"lastModifiedDateTime", "lastModifiedDateTime", "2026-07-29T11:01:00Z"},
 		{"toRecipients", "to", []any{"recipient@example.com"}},
 		{"ccRecipients", "cc", []any{"cc@example.com"}},
 		{"bccRecipients", "bcc", []any{"bcc@example.com"}},
@@ -169,7 +173,7 @@ func TestMailListAdmittedSelectorsSerialize(t *testing.T) {
 func TestMailListWithoutSelectKeepsDefaultJSON(t *testing.T) {
 	_, output := runMailList(t, "--json")
 	message := firstJSONMessage(t, output)
-	want := []string{"bcc", "bodyPreview", "categories", "cc", "conversationId", "from", "hasAttachments", "id", "isRead", "receivedDateTime", "replyTo", "subject", "to"}
+	want := []string{"bcc", "bodyPreview", "categories", "cc", "conversationId", "createdDateTime", "from", "hasAttachments", "id", "internetMessageId", "isRead", "lastModifiedDateTime", "receivedDateTime", "replyTo", "subject", "to"}
 	if got := sortedJSONKeys(message); !reflect.DeepEqual(got, want) {
 		t.Errorf("default JSON keys = %v, want %v", got, want)
 	}
@@ -189,6 +193,77 @@ func TestMailListSelectPreservesUntrustedWrapping(t *testing.T) {
 	}
 	if got, _ := envelope.Results[0]["subject"].(string); !strings.HasPrefix(got, "[UNTRUSTED:") {
 		t.Errorf("selected subject = %q, want untrusted-content marker", got)
+	}
+}
+
+func TestMailListInternetMessageIDJSON(t *testing.T) {
+	t.Setenv("OLK_WRAP_UNTRUSTED", "false")
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wrapped bool
+		project bool
+	}{
+		{name: "full", args: []string{"--wrap-untrusted"}, wrapped: true},
+		{name: "selected", args: []string{"--select", "id,internetMessageId", "--wrap-untrusted"}, wrapped: true, project: true},
+		{name: "full without wrapping"},
+		{name: "selected without wrapping", args: []string{"--select", "id,internetMessageId"}, project: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output, calls, err := runMailCommand(t, []string{"mail", "list"}, append([]string{"--json"}, tc.args...), graphInternetMessageIDResponse)
+			if err != nil || calls != 1 {
+				t.Fatalf("mail list made %d Graph calls, want one successful call: %v", calls, err)
+			}
+			assertInternetMessageIDOutput(t, output, tc.wrapped, tc.project)
+		})
+	}
+}
+
+func graphInternetMessageIDResponse(req *http.Request) *http.Response {
+	return graphJSONResponse(req, `{"value":[
+		{"id":"message-id","internetMessageId":"<mail@example.com>"},
+		{"id":"message-without-internet-id"}
+	]}`)
+}
+
+func assertInternetMessageIDOutput(t *testing.T, output string, wrapped, projected bool) {
+	t.Helper()
+	var envelope struct {
+		UntrustedNotice string           `json:"untrustedNotice"`
+		Results         []map[string]any `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(output), &envelope); err != nil {
+		t.Fatalf("decode mail list JSON: %v\n%s", err, output)
+	}
+	if len(envelope.Results) != 2 {
+		t.Fatalf("mail list returned %d messages, want 2", len(envelope.Results))
+	}
+	want := "<mail@example.com>"
+	if wrapped {
+		openMarker := regexp.MustCompile(`\[UNTRUSTED:[0-9a-f]{8}\]`).FindString(envelope.UntrustedNotice)
+		if openMarker == "" {
+			t.Fatalf("missing opening marker in untrusted notice %q", envelope.UntrustedNotice)
+		}
+		closeMarker := "[/" + openMarker[1:]
+		if !strings.Contains(envelope.UntrustedNotice, closeMarker) {
+			t.Errorf("untrusted notice %q lacks matching marker %q", envelope.UntrustedNotice, closeMarker)
+		}
+		want = openMarker + want + closeMarker
+	} else if envelope.UntrustedNotice != "" {
+		t.Errorf("untrusted notice = %q without --wrap-untrusted", envelope.UntrustedNotice)
+	}
+	if got := envelope.Results[0]["internetMessageId"]; got != want {
+		t.Errorf("internetMessageId = %v, want %q", got, want)
+	}
+	if got := envelope.Results[0]["id"]; got != "message-id" {
+		t.Errorf("Graph message id = %v, want raw Graph id", got)
+	}
+	if got, present := envelope.Results[1]["internetMessageId"]; projected {
+		if got != "" {
+			t.Errorf("selected missing internetMessageId = %v, want empty string", got)
+		}
+	} else if present {
+		t.Errorf("full output included missing internetMessageId = %v", got)
 	}
 }
 
@@ -525,7 +600,10 @@ func graphMessageListResponse(req *http.Request) *http.Response {
 			"hasAttachments": true,
 			"bodyPreview": "Preview",
 			"categories": ["green"],
-			"conversationId": "conversation-id"
+			"conversationId": "conversation-id",
+			"internetMessageId": "<mail@example.com>",
+			"createdDateTime": "2026-07-28T10:29:00Z",
+			"lastModifiedDateTime": "2026-07-29T11:01:00Z"
 		}]
 	}`
 	return graphJSONResponse(req, body)
