@@ -132,17 +132,20 @@ type CalendarInfo struct {
 func (c *Client) ListEvents(ctx context.Context, target string, startTime, endTime time.Time, calendarID string, top int32, preference BodyPreference) ([]CalendarEvent, error) {
 	top = clampTop(top)
 
-	headers, options, contract, err := newBodyResponseContract(preference)
-	if err != nil {
-		return nil, err
+	if calendarID != "" {
+		if err := validateID(calendarID, "calendar ID"); err != nil {
+			return nil, err
+		}
 	}
+	// Keep the caller's total cap separate from the provider page size.
+	pageSize := min(top, 100)
 	startStr := startTime.UTC().Format("2006-01-02T15:04:05")
 	endStr := endTime.UTC().Format("2006-01-02T15:04:05")
 
 	queryParams := &users.ItemCalendarViewRequestBuilderGetQueryParameters{
 		StartDateTime: &startStr,
 		EndDateTime:   &endStr,
-		Top:           &top,
+		Top:           &pageSize,
 		Select:        []string{"id", "subject", "start", "end", "originalStartTimeZone", "originalEndTimeZone", "location", "organizer", "attendees", "isAllDay", "isOnlineMeeting", "onlineMeetingUrl", "showAs", "bodyPreview", "recurrence", "iCalUId", "changeKey", "type", "seriesMasterId", "originalStart", "isCancelled", "isReminderOn", "reminderMinutesBeforeStart", "responseStatus", "transactionId"},
 		Orderby:       []string{"start/dateTime"},
 	}
@@ -150,21 +153,41 @@ func (c *Client) ListEvents(ctx context.Context, target string, startTime, endTi
 		queryParams.Select = append(queryParams.Select, "body")
 	}
 
-	if calendarID != "" {
-		if err := validateID(calendarID, "calendar ID"); err != nil {
+	events := make([]CalendarEvent, 0, top)
+	scope := calendarViewScope(target, calendarID)
+	next := ""
+	seen := make(map[string]bool)
+	for page := 0; ; page++ {
+		if page >= 1000 {
+			return nil, fmt.Errorf("listing events: continuation page limit reached")
+		}
+		headers, options, contract, err := newBodyResponseContract(preference)
+		if err != nil {
 			return nil, err
 		}
-		calConfig := &users.ItemCalendarsItemCalendarViewRequestBuilderGetRequestConfiguration{
-			Headers: headers, Options: options,
-			QueryParameters: &users.ItemCalendarsItemCalendarViewRequestBuilderGetQueryParameters{
-				StartDateTime: &startStr,
-				EndDateTime:   &endStr,
-				Top:           &top,
-				Select:        queryParams.Select,
-				Orderby:       queryParams.Orderby,
-			},
+		var resp models.EventCollectionResponseable
+		if calendarID != "" {
+			builder := c.targetUser(target).Calendars().ByCalendarId(calendarID).CalendarView()
+			config := &users.ItemCalendarsItemCalendarViewRequestBuilderGetRequestConfiguration{Headers: headers, Options: options}
+			if next == "" {
+				config.QueryParameters = &users.ItemCalendarsItemCalendarViewRequestBuilderGetQueryParameters{
+					StartDateTime: &startStr, EndDateTime: &endStr, Top: &pageSize,
+					Select: queryParams.Select, Orderby: queryParams.Orderby,
+				}
+			} else {
+				builder = builder.WithUrl(next)
+			}
+			resp, err = builder.Get(ctx, config)
+		} else {
+			builder := c.targetUser(target).CalendarView()
+			config := &users.ItemCalendarViewRequestBuilderGetRequestConfiguration{Headers: headers, Options: options}
+			if next == "" {
+				config.QueryParameters = queryParams
+			} else {
+				builder = builder.WithUrl(next)
+			}
+			resp, err = builder.Get(ctx, config)
 		}
-		resp, err := c.targetUser(target).Calendars().ByCalendarId(calendarID).CalendarView().Get(ctx, calConfig)
 		if err != nil {
 			return nil, fmt.Errorf("listing events: %w", err)
 		}
@@ -174,40 +197,32 @@ func (c *Client) ListEvents(ctx context.Context, target string, startTime, endTi
 		if err := contract.verify(); err != nil {
 			return nil, fmt.Errorf("listing events: %w", err)
 		}
-		events := make([]CalendarEvent, 0, len(resp.GetValue()))
+		values := make([]CalendarEvent, 0, len(resp.GetValue()))
 		for _, e := range resp.GetValue() {
-			events = append(events, convertEvent(e))
+			if e == nil {
+				return nil, fmt.Errorf("listing events: nil event")
+			}
+			values = append(values, convertEvent(e))
 		}
-		if err := verifyCalendarBody(events, preference); err != nil {
+		if err := verifyCalendarBody(values, preference); err != nil {
 			return nil, fmt.Errorf("listing events: %w", err)
 		}
-		return events, nil
+		events = append(events, values...)
+		if len(events) >= int(top) {
+			return events[:top], nil
+		}
+		next = derefStr(resp.GetOdataNextLink())
+		if next == "" {
+			return events, nil
+		}
+		if seen[next] {
+			return nil, fmt.Errorf("listing events: repeated continuation")
+		}
+		seen[next] = true
+		if err := validateGraphContinuation(next, scope); err != nil {
+			return nil, fmt.Errorf("listing events: %w", err)
+		}
 	}
-
-	config := &users.ItemCalendarViewRequestBuilderGetRequestConfiguration{
-		Headers: headers, Options: options,
-		QueryParameters: queryParams,
-	}
-
-	resp, err := c.targetUser(target).CalendarView().Get(ctx, config)
-	if err != nil {
-		return nil, fmt.Errorf("listing events: %w", err)
-	}
-	if resp == nil {
-		return nil, fmt.Errorf("listing events: %w", errNilResponse)
-	}
-	if err := contract.verify(); err != nil {
-		return nil, fmt.Errorf("listing events: %w", err)
-	}
-
-	events := make([]CalendarEvent, 0, len(resp.GetValue()))
-	for _, e := range resp.GetValue() {
-		events = append(events, convertEvent(e))
-	}
-	if err := verifyCalendarBody(events, preference); err != nil {
-		return nil, fmt.Errorf("listing events: %w", err)
-	}
-	return events, nil
 }
 
 // GetEvent returns a single event from the target mailbox, or the signed-in

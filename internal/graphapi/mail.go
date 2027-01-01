@@ -77,7 +77,7 @@ type MailMessage struct {
 	Categories        []string          `json:"categories,omitempty"`
 	ConversationID    string            `json:"conversationId,omitempty"`
 	Flag              *MailFollowupFlag `json:"flag,omitempty"`
-	InternetMessageID string            `json:"internetMessageId,omitempty"`
+	InternetMessageID string            `json:"internetMessageId,omitempty" untrusted:"true"` // sender-supplied Message-ID header
 	CreatedAt         string            `json:"createdDateTime,omitempty"`
 	ModifiedAt        string            `json:"lastModifiedDateTime,omitempty"`
 }
