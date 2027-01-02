@@ -159,6 +159,7 @@ type callEnv struct {
 	allowMailbox []string        // --allow-mailbox: mailboxes an agent may name per call
 	saves        *saveScope      // --download-dir: where a call may write files; nil refuses all
 	cache        *mcpCache       // shared store, config, and Graph client across tool calls
+	parser       *mcpParser      // cached Kong parser reused across serialized tool calls
 }
 
 // savesEnabled reports whether tool calls may write local files.
@@ -368,8 +369,16 @@ func newKongParser(cli *CLI) (*kong.Kong, error) {
 
 // buildMCPServer constructs an MCP server exposing the curated tools the config
 // permits. It returns the bindings so callers (and tests) can inspect the set.
+// mcpParser holds a reusable Kong parser bound to cli. MCP calls run serially
+// under acquireCallSlot, so prepareCall resets *cli before each Parse.
+type mcpParser struct {
+	cli *CLI
+	k   *kong.Kong
+}
+
 func buildMCPServer(cfg *mcpConfig) (*mcp.Server, []*toolBinding, error) {
-	k, err := newKongParser(&CLI{})
+	parserCLI := &CLI{}
+	k, err := newKongParser(parserCLI)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -385,6 +394,9 @@ func buildMCPServer(cfg *mcpConfig) (*mcp.Server, []*toolBinding, error) {
 	env := cfg.env
 	if env.cache == nil {
 		env.cache = &mcpCache{}
+	}
+	if env.parser == nil {
+		env.parser = &mcpParser{cli: parserCLI, k: k}
 	}
 
 	bindings := make([]*toolBinding, 0, len(curatedTools))

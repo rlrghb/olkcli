@@ -112,10 +112,21 @@ func makeHandler(b *toolBinding) mcp.ToolHandler {
 // agent's mistake from the server's: the former is a tool result the model can
 // learn from, the latter fails the call outright.
 func prepareCall(argv []string, env *callEnv) (*CLI, *kong.Context, error) {
-	cli := &CLI{}
-	k, err := newKongParser(cli)
-	if err != nil {
-		return nil, nil, fmt.Errorf("building parser: %w", err)
+	var (
+		cli *CLI
+		k   *kong.Kong
+		err error
+	)
+	if env != nil && env.parser != nil {
+		*env.parser.cli = CLI{}
+		cli = env.parser.cli
+		k = env.parser.k
+	} else {
+		cli = &CLI{}
+		k, err = newKongParser(cli)
+		if err != nil {
+			return nil, nil, fmt.Errorf("building parser: %w", err)
+		}
 	}
 	kctx, err := k.Parse(argv)
 	if err != nil {
