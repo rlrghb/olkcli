@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -346,6 +347,15 @@ const (
 const missingScopeAction = "the signed-in token may lack a required scope; " +
 	"re-run `olk auth login --scope <Scope>` (add --enterprise for work/school-only scopes)"
 
+// Match HTTP status codes only as standalone tokens so embedded digits in
+// Graph IDs, UUIDs, ports, or byte counts do not trigger misclassification.
+var (
+	status401Re = regexp.MustCompile(`(?:^|[\s:(=])401(?:$|[\s:.,;)])`)
+	status403Re = regexp.MustCompile(`(?:^|[\s:(=])403(?:$|[\s:.,;)])`)
+	status404Re = regexp.MustCompile(`(?:^|[\s:(=])404(?:$|[\s:.,;)])`)
+	status429Re = regexp.MustCompile(`(?:^|[\s:(=])429(?:$|[\s:.,;)])`)
+)
+
 // classifyError maps a free-text error into a stable code and a recovery action.
 // Codes mirror common Graph failure modes (auth/scope/not-found/throttling) so
 // agents can branch on `code` instead of pattern-matching prose.
@@ -364,10 +374,17 @@ func classifyError(msg string) (code, action string) {
 				strings.Contains(msg, "Forbidden")))
 
 	switch {
+	// Local CLI/MCP validation errors are matched before HTTP status codes so
+	// digits in an argument name or value never misclassify bad input.
+	case strings.Contains(msg, "unknown argument"),
+		strings.Contains(msg, "invalid arguments"),
+		strings.Contains(msg, "parse error"),
+		strings.Contains(msg, "missing required argument"):
+		return codeInvalidInput, "check the tool's input schema and retry with valid arguments"
 	case strings.Contains(msg, "no account configured"),
 		strings.Contains(msg, "no account"),
 		strings.Contains(msg, "InvalidAuthenticationToken"),
-		strings.Contains(msg, "401"):
+		status401Re.MatchString(msg):
 		return codeUnauthenticated, "run `olk auth login` first (or re-run it if the token expired)"
 	// A scope Graph names outright is fixable by signing in again, so it is
 	// matched before the delegated-send case below, which mentions scope names
@@ -383,21 +400,16 @@ func classifyError(msg string) (code, action string) {
 		return codeForbidden, "a refused send as another mailbox is usually a missing grant, of which there are three: the Mail.Send.Shared scope, Send As or Send on Behalf Of on that mailbox in Exchange, and Full Access on it. Only the first comes from signing in again; the other two are administrator-managed in Exchange"
 	case strings.Contains(msg, "ErrorAccessDenied"),
 		strings.Contains(msg, "Forbidden"),
-		strings.Contains(msg, "403"):
+		status403Re.MatchString(msg):
 		return codeForbidden, missingScopeAction
 	case strings.Contains(msg, "ErrorItemNotFound"),
 		strings.Contains(msg, "ResourceNotFound"),
-		strings.Contains(msg, "404"):
+		status404Re.MatchString(msg):
 		return codeNotFound, "the target mailbox or item was not found; verify Full Access and that the ID was listed from the target mailbox before retrying"
 	case strings.Contains(msg, "TooManyRequests"),
 		strings.Contains(msg, "throttl"),
-		strings.Contains(msg, "429"):
+		status429Re.MatchString(msg):
 		return codeRateLimited, "back off and retry after a short delay"
-	case strings.Contains(msg, "unknown argument"),
-		strings.Contains(msg, "invalid arguments"),
-		strings.Contains(msg, "parse error"),
-		strings.Contains(msg, "missing required argument"):
-		return codeInvalidInput, "check the tool's input schema and retry with valid arguments"
 	}
 	return codeUnclassified, ""
 }
