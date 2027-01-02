@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	abstractions "github.com/microsoft/kiota-abstractions-go"
 	"github.com/microsoft/kiota-abstractions-go/serialization"
 	"github.com/microsoftgraph/msgraph-sdk-go/models"
 	"github.com/microsoftgraph/msgraph-sdk-go/users"
@@ -65,6 +66,7 @@ type EventResponseStatus struct {
 	Time     string `json:"time,omitempty"`
 }
 type RecurrenceDetails struct {
+	TimeZone            string   `json:"recurrenceTimeZone,omitempty"`
 	PatternType         string   `json:"patternType,omitempty"`
 	Interval            int32    `json:"interval,omitempty"`
 	DaysOfWeek          []string `json:"daysOfWeek,omitempty"`
@@ -86,6 +88,7 @@ type EventBodyInput struct {
 
 // CreateEventOptions contains the fields supported when creating an event.
 type CreateEventOptions struct {
+	RecurrenceEnd   string
 	CalendarID      string
 	Subject         string
 	Start           time.Time
@@ -115,6 +118,10 @@ type UpdateEventOptions struct {
 	ReminderOn      *bool
 	ReminderMinutes *int32
 	Body            *EventBodyInput
+
+	ValidateOnly      bool
+	RecurrenceEnd     string
+	ExpectedChangeKey string
 }
 
 // CalendarInfo is a simplified calendar representation
@@ -264,6 +271,29 @@ func verifyCalendarBody(events []CalendarEvent, preference BodyPreference) error
 	return nil
 }
 
+// WeeklySchedule holds the first occurrence in the event zone and the inclusive final date.
+type WeeklySchedule struct {
+	Start, End, Last time.Time
+}
+
+// WeeklyRange validates the local dates for a finite weekly appointment.
+// The CLI also calls it for previews, which never submit a create request.
+func (opts *CreateEventOptions) WeeklyRange() (WeeklySchedule, error) {
+	if opts.Recurrence != "weekly" || opts.TimeZone == "" || opts.TimeZone == "Local" || opts.IsAllDay || len(opts.Attendees) > 0 {
+		return WeeklySchedule{}, fmt.Errorf("--recurrence-end requires a timed weekly event, a named time zone and no attendees")
+	}
+	zone, err := time.LoadLocation(opts.TimeZone)
+	if err != nil {
+		return WeeklySchedule{}, fmt.Errorf("invalid event time zone: %w", err)
+	}
+	start := opts.Start.In(zone)
+	last, err := time.Parse(time.DateOnly, opts.RecurrenceEnd)
+	if err != nil || opts.RecurrenceEnd < start.Format(time.DateOnly) {
+		return WeeklySchedule{}, fmt.Errorf("invalid --recurrence-end")
+	}
+	return WeeklySchedule{Start: start, End: opts.End.In(zone), Last: last}, nil
+}
+
 func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEventOptions) (*CalendarEvent, error) {
 	if opts == nil {
 		return nil, fmt.Errorf("event options are required")
@@ -284,10 +314,23 @@ func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEve
 	if err := ValidateTransactionID(opts.TransactionID); err != nil {
 		return nil, err
 	}
-	if opts.TimeZone != "" && !opts.IsAllDay {
+	if opts.TimeZone != "" && !opts.IsAllDay && opts.RecurrenceEnd == "" {
 		return nil, fmt.Errorf("event time zone is only supported for all-day events")
 	}
-	if err := validateEventTimeZone(opts.TimeZone); err != nil {
+	start := opts.Start
+	startStr, endStr := eventBoundary(start, opts.IsAllDay), eventBoundary(opts.End, opts.IsAllDay)
+	var last time.Time
+	if opts.RecurrenceEnd != "" {
+		weekly, err := opts.WeeklyRange()
+		if err != nil {
+			return nil, err
+		}
+		last = weekly.Last
+		// Graph uses the local weekday and wall time across daylight saving changes.
+		start = weekly.Start
+		const localLayout = "2006-01-02T15:04:05"
+		startStr, endStr = start.Format(localLayout), weekly.End.Format(localLayout)
+	} else if err := validateEventTimeZone(opts.TimeZone); err != nil {
 		return nil, err
 	}
 	if opts.IsAllDay && !validAllDayRange(opts.Start, opts.End) {
@@ -295,9 +338,7 @@ func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEve
 	}
 	event := models.NewEvent()
 	event.SetSubject(&opts.Subject)
-
 	startDt := models.NewDateTimeTimeZone()
-	startStr := eventBoundary(opts.Start, opts.IsAllDay)
 	startDt.SetDateTime(&startStr)
 	timeZone := opts.TimeZone
 	if timeZone == "" {
@@ -307,7 +348,6 @@ func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEve
 	event.SetStart(startDt)
 
 	endDt := models.NewDateTimeTimeZone()
-	endStr := eventBoundary(opts.End, opts.IsAllDay)
 	endDt.SetDateTime(&endStr)
 	endDt.SetTimeZone(&timeZone)
 	event.SetEnd(endDt)
@@ -349,9 +389,16 @@ func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEve
 	}
 
 	if opts.Recurrence != "" {
-		rec, err := buildRecurrence(opts.Recurrence, opts.Start)
+		rec, err := buildRecurrence(opts.Recurrence, start)
 		if err != nil {
 			return nil, err
+		}
+		if opts.RecurrenceEnd != "" {
+			rr := rec.GetRangeEscaped()
+			kind := models.ENDDATE_RECURRENCERANGETYPE
+			rr.SetTypeEscaped(&kind)
+			rr.SetEndDate(serialization.NewDateOnly(last))
+			rr.SetRecurrenceTimeZone(&opts.TimeZone)
 		}
 		event.SetRecurrence(rec)
 	}
@@ -366,6 +413,9 @@ func (c *Client) CreateEvent(ctx context.Context, target string, opts *CreateEve
 	if err != nil {
 		return nil, mailboxError("creating event", target, calendarGrantHint, err)
 	}
+	if created == nil {
+		return nil, fmt.Errorf("creating event: %w", errNilResponse)
+	}
 	e := convertEvent(created)
 	return &e, nil
 }
@@ -374,11 +424,21 @@ func (c *Client) UpdateEvent(ctx context.Context, target string, opts *UpdateEve
 	if opts == nil {
 		return nil, fmt.Errorf("event options are required")
 	}
-	if err := c.ensureWritable(); err != nil {
-		return nil, err
+	if !opts.ValidateOnly {
+		if err := c.ensureWritable(); err != nil {
+			return nil, err
+		}
+	} else if opts.RecurrenceEnd == "" {
+		return nil, fmt.Errorf("read-only preflight requires recurrence end")
 	}
 	if err := validateID(opts.EventID, "event ID"); err != nil {
 		return nil, err
+	}
+	if opts.RecurrenceEnd != "" {
+		return c.shortenSeries(ctx, target, opts)
+	}
+	if opts.ExpectedChangeKey != "" {
+		return nil, fmt.Errorf("--expected-change-key requires --recurrence-end")
 	}
 	if err := c.ensureEventChangeMaySend(ctx, target, opts.EventID); err != nil {
 		return nil, err
@@ -443,6 +503,106 @@ func (c *Client) UpdateEvent(ctx context.Context, target string, opts *UpdateEve
 	updated, err := c.targetUser(target).Events().ByEventId(opts.EventID).Patch(ctx, event, nil)
 	if err != nil {
 		return nil, mailboxError("updating event", target, calendarGrantHint, err)
+	}
+	e := convertEvent(updated)
+	return &e, nil
+}
+
+func (c *Client) shortenSeries(ctx context.Context, target string, opts *UpdateEventOptions) (*CalendarEvent, error) {
+	if opts.ExpectedChangeKey == "" || opts.Subject != nil || opts.Start != nil || opts.End != nil || opts.Location != nil ||
+		opts.AllDay != nil || opts.Body != nil || opts.ReminderOn != nil || opts.ReminderMinutes != nil || opts.TimeZone != "" {
+		return nil, fmt.Errorf("ending a series requires --expected-change-key and cannot include other edits")
+	}
+	last, err := time.Parse(time.DateOnly, opts.RecurrenceEnd)
+	if err != nil {
+		return nil, fmt.Errorf("invalid --recurrence-end: %w", err)
+	}
+	// Individual occurrences can have attendees even when the master has none.
+	if !opts.ValidateOnly {
+		if err := c.ensureMaySend(); err != nil {
+			return nil, err
+		}
+	}
+	current, err := c.targetUser(target).Events().ByEventId(opts.EventID).Get(ctx, nil)
+	if err != nil {
+		return nil, mailboxError("reading series", target, calendarGrantHint, err)
+	}
+	if current == nil {
+		return nil, fmt.Errorf("reading series: %w", errNilResponse)
+	}
+	if current.GetChangeKey() == nil || *current.GetChangeKey() != opts.ExpectedChangeKey || current.GetAttendees() == nil || len(current.GetAttendees()) != 0 ||
+		current.GetTypeEscaped() == nil || *current.GetTypeEscaped() != models.SERIESMASTER_EVENTTYPE {
+		return nil, fmt.Errorf("series version, type or attendee conflict")
+	}
+	rec := current.GetRecurrence()
+	if rec == nil || rec.GetRangeEscaped() == nil || rec.GetRangeEscaped().GetStartDate() == nil {
+		return nil, fmt.Errorf("series recurrence missing")
+	}
+	rr := rec.GetRangeEscaped()
+	if rr.GetTypeEscaped() == nil || opts.RecurrenceEnd < rr.GetStartDate().String() {
+		return nil, fmt.Errorf("invalid series range")
+	}
+	switch *rr.GetTypeEscaped() {
+	case models.NOEND_RECURRENCERANGETYPE:
+	case models.NUMBERED_RECURRENCERANGETYPE:
+		return nil, fmt.Errorf("cannot shorten a series defined by occurrence count")
+	case models.ENDDATE_RECURRENCERANGETYPE:
+		if rr.GetEndDate() == nil || opts.RecurrenceEnd >= rr.GetEndDate().String() {
+			return nil, fmt.Errorf("new end date must precede the current end date")
+		}
+	default:
+		return nil, fmt.Errorf("only noEnd and endDate ranges can be shortened")
+	}
+	original := rec.GetPattern()
+	if original == nil || original.GetTypeEscaped() == nil || original.GetInterval() == nil {
+		return nil, fmt.Errorf("series pattern missing")
+	}
+	var etag string
+	switch value := current.GetAdditionalData()["@odata.etag"].(type) {
+	case string:
+		etag = value
+	case *string:
+		if value != nil {
+			etag = *value
+		}
+	}
+	if etag == "" {
+		return nil, fmt.Errorf("provider omitted etag; cannot condition series update")
+	}
+	if opts.ValidateOnly {
+		result := convertEvent(current)
+		return &result, nil
+	}
+	// SDK-backed read models track dirty fields. Build a new recurrence so
+	// PATCH carries the complete retained pattern and range, not an empty object.
+	ended := models.NewPatternedRecurrence()
+	pattern := models.NewRecurrencePattern()
+	pattern.SetTypeEscaped(original.GetTypeEscaped())
+	pattern.SetInterval(original.GetInterval())
+	pattern.SetDaysOfWeek(original.GetDaysOfWeek())
+	pattern.SetDayOfMonth(original.GetDayOfMonth())
+	pattern.SetMonth(original.GetMonth())
+	pattern.SetIndex(original.GetIndex())
+	pattern.SetFirstDayOfWeek(original.GetFirstDayOfWeek())
+	ended.SetPattern(pattern)
+	endedRange := models.NewRecurrenceRange()
+	kind := models.ENDDATE_RECURRENCERANGETYPE
+	endedRange.SetTypeEscaped(&kind)
+	endedRange.SetStartDate(rr.GetStartDate())
+	endedRange.SetEndDate(serialization.NewDateOnly(last))
+	endedRange.SetRecurrenceTimeZone(rr.GetRecurrenceTimeZone())
+	ended.SetRangeEscaped(endedRange)
+	event := models.NewEvent()
+	event.SetRecurrence(ended)
+	headers := abstractions.NewRequestHeaders()
+	headers.Add("If-Match", etag)
+	patchConfig := &users.ItemEventsEventItemRequestBuilderPatchRequestConfiguration{Headers: headers}
+	updated, err := c.targetUser(target).Events().ByEventId(opts.EventID).Patch(ctx, event, patchConfig)
+	if err != nil {
+		return nil, mailboxError("updating event", target, calendarGrantHint, err)
+	}
+	if updated == nil {
+		return nil, fmt.Errorf("updating series: %w", errNilResponse)
 	}
 	e := convertEvent(updated)
 	return &e, nil
@@ -799,6 +959,9 @@ func convertRecurrenceDetails(r models.PatternedRecurrenceable) *RecurrenceDetai
 		}
 	}
 	if rr := r.GetRangeEscaped(); rr != nil {
+		if rr.GetRecurrenceTimeZone() != nil {
+			d.TimeZone = *rr.GetRecurrenceTimeZone()
+		}
 		if rr.GetTypeEscaped() != nil {
 			d.RangeType = rr.GetTypeEscaped().String()
 		}
