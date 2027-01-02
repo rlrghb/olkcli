@@ -50,6 +50,6 @@ The following are out of scope:
 - **No telemetry**: olk collects no analytics, usage data, or crash reports
 - **OS keyring**: Refresh tokens and short-lived access tokens (with their expiry) are stored in the platform credential manager (macOS Keychain, Linux Secret Service, Windows Credential Manager) — never in plaintext files
 - **HTTPS only**: All network traffic uses TLS to Microsoft endpoints
-- **PKCE**: Device code flow uses Proof Key for Code Exchange (RFC 7636)
+- **PKCE**: Browser authorization-code flow (`--browser`) uses Proof Key for Code Exchange (RFC 7636); device code flow sends `code_challenge`/`code_verifier` as defense-in-depth (RFC 8628 does not define PKCE and Entra enforcement on device code is unconfirmed)
 - **Input validation**: All user inputs are validated before use in API queries
 - **Release integrity**: Homebrew formula includes SHA256 checksums; `go install` verifies against the Go checksum database
